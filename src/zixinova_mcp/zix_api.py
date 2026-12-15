@@ -1,0 +1,184 @@
+"""HTTP client for the ZixiNova (智信创达) platform API (new-api based).
+
+Verified upstream facts (PRD §7):
+  GET  /api/status            public system info
+  GET  /api/pricing           public model pricing
+  POST /api/verification      send email verification code
+  POST /api/user/register     username/password/email/verification_code/aff_code
+  POST /api/user/login        returns access_token
+  GET  /api/user/self         current user (Authorization header)
+  GET  /api/user/models       models available to the logged-in user
+  GET  /api/token/            list tokens (keys)
+  POST /api/token/            create a token (key)
+  POST /api/token/:id/key     fetch the full key of a token
+  DELETE /api/token/:id       delete/revoke a token
+
+Sensitive values (passwords, verification codes, keys, tokens) are never
+stored in instance state exposed to callers; results pass through redaction
+in server.py before reaching the model.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import httpx
+
+from . import config
+from .redact import SafeToolError
+
+
+class ZixiNovaClient:
+    def __init__(self, base_url: str | None = None, timeout: float | None = None):
+        self.base_url = (base_url or config.api_base()).rstrip("/")
+        self.timeout = timeout if timeout is not None else config.request_timeout()
+        self._access_token: str | None = None
+
+    # -- plumbing -----------------------------------------------------------
+    def _headers(self) -> dict[str, str]:
+        h = {"Content-Type": "application/json"}
+        if self._access_token:
+            h["Authorization"] = f"Bearer {self._access_token}"
+        return h
+
+    def _request(self, method: str, path: str, *, json_body: Any = None) -> Any:
+        url = f"{self.base_url}{path}"
+        try:
+            resp = httpx.request(
+                method, url, json=json_body, headers=self._headers(),
+                timeout=self.timeout,
+            )
+        except httpx.HTTPError as exc:
+            raise SafeToolError(
+                f"无法连接 ZixiNova 平台 ({self.base_url})，请检查网络后重试。"
+                f"upstream request failed: {type(exc).__name__}"
+            ) from None
+        if resp.status_code >= 500:
+            raise SafeToolError(
+                f"ZixiNova 平台暂时不可用 (HTTP {resp.status_code})，请稍后重试。"
+            )
+        try:
+            payload = resp.json()
+        except ValueError:
+            raise SafeToolError(
+                f"ZixiNova 平台返回了非 JSON 响应 (HTTP {resp.status_code})。"
+            ) from None
+        return payload
+
+    @staticmethod
+    def _unwrap(payload: Any, action: str) -> Any:
+        """new-api convention: {"success": bool, "message": str, "data": ...}."""
+        if isinstance(payload, dict) and payload.get("success") is False:
+            message = str(payload.get("message", ""))
+            raise SafeToolError(f"{action}失败: {message or '未知错误 (unknown error)'}")
+        if isinstance(payload, dict) and "data" in payload:
+            return payload["data"]
+        return payload
+
+    # -- public / session ----------------------------------------------------
+    def set_access_token(self, token: str | None) -> None:
+        self._access_token = token
+
+    def has_token(self) -> bool:
+        return bool(self._access_token)
+
+    def status(self) -> dict[str, Any]:
+        data = self._unwrap(self._request("GET", "/api/status"), "获取系统状态")
+        return data if isinstance(data, dict) else {}
+
+    def pricing(self) -> Any:
+        return self._unwrap(self._request("GET", "/api/pricing"), "获取模型价格")
+
+    def send_verification(self, email: str) -> None:
+        self._unwrap(self._request(
+            "POST", "/api/verification",
+            json_body={"email": email, "purpose": "register"},
+        ), "发送邮箱验证码")
+
+    def register(self, username: str, password: str, email: str,
+                 verification_code: str, aff_code: str | None = None) -> None:
+        body: dict[str, Any] = {
+            "username": username, "password": password, "email": email,
+            "verification_code": verification_code,
+        }
+        if aff_code:
+            body["aff_code"] = aff_code
+        self._unwrap(self._request("POST", "/api/user/register", json_body=body), "注册")
+
+    def login(self, username: str, password: str) -> dict[str, Any]:
+        data = self._unwrap(self._request(
+            "POST", "/api/user/login",
+            json_body={"username": username, "password": password},
+        ), "登录")
+        if isinstance(data, dict) and (data.get("access_token") or data.get("token")):
+            self.set_access_token(data.get("access_token") or data.get("token"))
+        return data if isinstance(data, dict) else {}
+
+    def check_username_exists(self, username: str) -> str:
+        """Best-effort registration check; returns 'yes' | 'no' | 'unknown'.
+
+        The public new-api surface has no guaranteed user-existence endpoint;
+        we probe a common one and honestly report 'unknown' when unavailable.
+        """
+        try:
+            payload = self._request("GET", f"/api/user/exists?username={username}")
+        except SafeToolError:
+            return "unknown"
+        if isinstance(payload, dict):
+            if payload.get("exists") is True or payload.get("data") is True:
+                return "yes"
+            if payload.get("exists") is False or payload.get("data") is False:
+                return "no"
+        return "unknown"
+
+    # -- authenticated ---------------------------------------------------------
+    def require_auth(self) -> None:
+        if not self._access_token:
+            raise SafeToolError(
+                "需要登录后再执行此操作 / login required: 请先调用 zixinova_login。"
+            )
+
+    def user_self(self) -> dict[str, Any]:
+        self.require_auth()
+        data = self._unwrap(self._request("GET", "/api/user/self"), "获取用户信息")
+        return data if isinstance(data, dict) else {}
+
+    def user_models(self) -> list[str]:
+        self.require_auth()
+        data = self._unwrap(self._request("GET", "/api/user/models"), "获取用户可用模型")
+        if isinstance(data, list):
+            return [str(m) for m in data]
+        return []
+
+    def list_tokens(self) -> list[dict[str, Any]]:
+        self.require_auth()
+        data = self._unwrap(self._request("GET", "/api/token/?p=1&size=100"), "获取 API Key 列表")
+        if isinstance(data, dict):
+            data = data.get("items") or data.get("records") or []
+        return data if isinstance(data, list) else []
+
+    def create_token(self, name: str) -> dict[str, Any]:
+        self.require_auth()
+        body = {
+            "name": name,
+            "remain_quota": 500000,
+            "expired_time": -1,
+            "unlimited_quota": True,
+            "model_limits_enabled": False,
+            "model_limits": [],
+            "allow_ips": "",
+            "group": "",
+        }
+        data = self._unwrap(self._request("POST", "/api/token/", json_body=body), "创建 API Key")
+        return data if isinstance(data, dict) else {}
+
+    def fetch_token_key(self, token_id: int) -> str:
+        self.require_auth()
+        data = self._unwrap(self._request("POST", f"/api/token/{token_id}/key"), "获取完整 Key")
+        if isinstance(data, dict):
+            data = data.get("key") or ""
+        return str(data) if data else ""
+
+    def delete_token(self, token_id: int) -> None:
+        self.require_auth()
+        self._unwrap(self._request("DELETE", f"/api/token/{token_id}"), "吊销 API Key")
