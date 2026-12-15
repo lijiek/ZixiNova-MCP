@@ -121,7 +121,17 @@ def creds_dir(tmp_path):
 
 
 @pytest.fixture(scope="session")
-def http_base_url():
+def http_mock_upstream():
+    """Session-scoped mock so the HTTP-transport server never sees production."""
+    mu = MockUpstream()
+    try:
+        yield mu
+    finally:
+        mu.stop()
+
+
+@pytest.fixture(scope="session")
+def http_base_url(http_mock_upstream):
     """Resolve a Streamable HTTP endpoint; skip when nothing can provide one."""
     url = os.environ.get("ZIXINOVA_MCP_HTTP_URL", "").strip()
     if url:
@@ -138,7 +148,12 @@ def http_base_url():
             return
     port = free_port()
     cmd = [part.replace("{port}", str(port)) for part in shlex.split(cmd_env)]
-    env = _isolated_env({"ZIXINOVA_HTTP_PORT": str(port)})
+    env = _isolated_env({
+        "ZIXINOVA_HTTP_PORT": str(port),
+        # pin the session mock: never production, and B-4 needs the local flag
+        "ZIXINOVA_API_BASE": http_mock_upstream.base_url,
+        "ZIXINOVA_ALLOW_INSECURE_LOCAL_BASE": "1",
+    })
     proc = subprocess.Popen(cmd, cwd=str(REPO_ROOT), env=env,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     url = f"http://127.0.0.1:{port}/mcp"
@@ -173,13 +188,44 @@ def mock_upstream(monkeypatch):
     stdio_client depends on this fixture, so EVERY spawned server process has
     the mock in its environment — no test ever touches production
     (https://www.zixinova.com), even by accident.
+
+    B-4 (config.validate_base_url): a plain-http local base URL is only
+    accepted when ZIXINOVA_ALLOW_INSECURE_LOCAL_BASE=1, so every fixture that
+    points the server at this mock must also set that flag — otherwise the
+    server exits at startup ("upstream base URL not allowlisted") and every
+    stdio request dies with queue.Empty.
     """
     mu = MockUpstream()
     monkeypatch.setenv("ZIXINOVA_API_BASE", mu.base_url)
+    monkeypatch.setenv("ZIXINOVA_ALLOW_INSECURE_LOCAL_BASE", "1")
     try:
         yield mu
     finally:
         mu.stop()
+
+
+def _fake_browser_shim(creds_dir):
+    """A stand-in browser that records the URLs it is asked to open.
+
+    B-1: loopback pages now live at /<one-time-token>; the token URL is only
+    handed to the browser (webbrowser.open). A real user would receive it in
+    the browser; this shim is that browser — it appends argv to a log file so
+    the QA driver can GET the tokened URL exactly like a user would.
+    """
+    # NOT inside creds_dir: QA-25 asserts every file in the credential store is
+    # 0600 and credential-free, so the shim and its URL log live beside it.
+    log_path = creds_dir.parent / "browser-shim" / "browser-urls.log"
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    shim = log_path.parent / "fake-browser.sh"
+    shim.write_text(
+        "#!/bin/sh\n"
+        "for a in \"$@\"; do\n"
+        f"  printf '%s\\n' \"$a\" >> {shlex.quote(str(log_path))}\n"
+        "done\n",
+        encoding="utf-8",
+    )
+    shim.chmod(0o755)
+    return shim, log_path
 
 
 @pytest.fixture()
@@ -187,8 +233,13 @@ def stdio_client(server_cmd, creds_dir, mock_upstream):
     env = _isolated_env({
         "ZIXINOVA_CREDS_DIR": str(creds_dir),
         "ZIXINOVA_API_BASE": mock_upstream.base_url,  # pinned: never production
+        # B-4: required for the plain-http mock base URL to pass validate_base_url
+        "ZIXINOVA_ALLOW_INSECURE_LOCAL_BASE": "1",
     })
+    shim, browser_log = _fake_browser_shim(creds_dir)
+    env["BROWSER"] = str(shim)
     client = StdioMcpClient(server_cmd, cwd=str(REPO_ROOT), env=env, request_timeout=90.0)
+    client.browser_log = browser_log  # token URLs the server handed to "the browser"
     try:
         client.initialize()
         yield client
@@ -276,10 +327,12 @@ def unique_username(prefix="qa_user"):
 
 def register_user(client, mock_upstream, username, password=SYNTH_PASSWORD, email=None):
     email = email or f"{username}@example.test"
+    # B-3: email joins password + code on the SAME loopback page — the form
+    # now collects the email too, so the driver must fill it in.
     result, info = call_tool_via_loopback(
         client, TOOL_REGISTER,
-        {"username": username, "email": email, "confirm": True},
-        {"password": password, "verification_code": MOCK_CODE},
+        {"username": username, "confirm": True},
+        {"email": email, "password": password, "verification_code": MOCK_CODE},
     )
     return result, info, email
 
@@ -338,12 +391,59 @@ def _listening_ports(pid):
     return ports, bindings
 
 
+def _token_url_from_browser(client, port):
+    """Recover the one-time-token URL the server handed to the "browser".
+
+    B-1: the loopback page lives at /<token>; wrong/no token -> 404. The token
+    URL only exists in the webbrowser.open() call, which our fake-browser shim
+    records in client.browser_log — the same channel a real user receives it in.
+    Never reconstruct or guess tokens; read only what the server emitted.
+    """
+    log = getattr(client, "browser_log", None)
+    if log is None:
+        return None
+    deadline = time.time() + 5
+    while time.time() < deadline:
+        try:
+            for line in reversed(Path(log).read_text(encoding="utf-8", errors="ignore").splitlines()):
+                line = line.strip().strip('"').strip("'")
+                if line.startswith(f"http://127.0.0.1:{port}/"):
+                    return line
+        except OSError:
+            pass
+        time.sleep(0.2)
+    return None
+
+
+def _loopback_get(url):
+    req = urllib.request.Request(url, method="GET")
+    return urllib.request.urlopen(req, timeout=5).read().decode("utf-8", "replace")
+
+
+def _loopback_post(url, data):
+    body = urllib.parse.urlencode(data).encode()
+    req = urllib.request.Request(url, data=body, method="POST", headers={
+        # a browser form POST carries these headers; the loopback page's
+        # Host/Origin guard (anti DNS-rebinding / CSRF) must keep passing.
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Origin": f"http://{urllib.parse.urlsplit(url).netloc}/",
+    })
+    return urllib.request.urlopen(req, timeout=5).read().decode("utf-8", "replace")
+
+
 def call_tool_via_loopback(client, name, arguments, form_values, timeout=25.0):
     """Run a tool that opens the human-in-the-loop page and fill the form.
 
-    Returns (tool_result, loopback_info) where loopback_info is a dict with
-    port/binding/uri or None when no page appeared. `form_values` maps field
-    names to submitted values (as the user would type them in the browser).
+    Returns (tool_result, loopback_info). `form_values` maps field names to
+    submitted values (as the user would type them in the browser).
+
+    New-contract driving (B-1/B-3): GET the tokened page URL recovered from the
+    browser shim, emulate the page's "send code" button by POSTing the email to
+    the token-protected /send-code endpoint, then POST the form back to the
+    SAME tokened URL. The token/Host/Origin guards are never bypassed: no bare
+    URL is ever requested. If no token URL appears, the page is recorded as an
+    error (never silently mis-driven); the loopback security-check rejection
+    itself is asserted separately by tests/unit/test_loopback.py.
     """
     before, _ = _listening_ports(client.proc.pid)
     holder = {}
@@ -369,33 +469,49 @@ def call_tool_via_loopback(client, name, arguments, form_values, timeout=25.0):
 
     info = None
     if port is not None:
-        url = f"http://127.0.0.1:{port}/"
+        info = {"port": port}
+        url = _token_url_from_browser(client, port)
+        info["token_url"] = url
+        if not url:
+            info["error"] = ("no one-time-token loopback URL was handed to the browser "
+                             "(security guards may have rejected the page)")
+            worker.join(timeout)
+            return holder.get("result"), info
+
         page = ""
         last_err = None
         # the listener may accept before the handler is ready; retry the GET briefly
         for _ in range(10):
             try:
-                page = urllib.request.urlopen(url, timeout=5).read().decode("utf-8", "replace")
+                page = _loopback_get(url)
                 if page.strip():
                     break
             except Exception as e:
                 last_err = e
             time.sleep(0.2)
+        fields = re.findall(r"name='([A-Za-z_][A-Za-z0-9_]*)'", page)
+        # capture the listener binding BEFORE the one-shot POST retires the
+        # page, so the binding evidence is never racing the page teardown
+        _, bindings = _listening_ports(client.proc.pid)
+        info.update({"url": url, "fields": fields,
+                     "bindings": [b for b in bindings if f":{port} " in b or b.endswith(f":{port}")],
+                     "page_html": page[:2000]})
+
         if page.strip():
             try:
-                fields = re.findall(r"name='([A-Za-z_][A-Za-z0-9_]*)'", page)
-                data = {f: str(form_values.get(f, "")) for f in fields}
-                body = urllib.parse.urlencode(data).encode()
-                urllib.request.urlopen(urllib.request.Request(url, data=body), timeout=5).read()
+                # emulate the page's own "send code" button: POST the email to
+                # the token-protected same-origin endpoint (only when the page
+                # actually offers one and the driver has the email value)
+                if "send-code" in page and form_values.get("email"):
+                    send_url = url if url.endswith("/send-code") else url + "/send-code"
+                    info["send_code_response"] = _loopback_post(send_url, {"email": str(form_values["email"])})
+                if fields:
+                    data = {f: str(form_values.get(f, "")) for f in fields}
+                    _loopback_post(url, data)
             except Exception:
                 pass  # display-mode pages have no form; submission is optional
-            _, bindings = _listening_ports(client.proc.pid)
-            info = {"port": port, "url": url,
-                    "fields": re.findall(r"name='([A-Za-z_][A-Za-z0-9_]*)'", page),
-                    "bindings": [b for b in bindings if f":{port} " in b or b.endswith(f":{port}")],
-                    "page_html": page[:2000]}
         else:
-            info = {"port": port, "url": url, "error": f"{type(last_err).__name__}: {last_err}"}
+            info["error"] = f"{type(last_err).__name__}: {last_err}"
 
     worker.join(timeout)
     return holder.get("result"), info
