@@ -1,4 +1,11 @@
-"""Static configuration and official URL matrix for the ZixiNova MCP server."""
+"""Static configuration and official URL matrix for the ZixiNova MCP server.
+
+B-4 (SECURITY-REVIEW §6 / R11-R12): the upstream base URL is allow-listed.
+Only the official domain (and its same-site variants over HTTPS) is allowed;
+a local mock exception exists for offline tests, gated behind
+ZIXINOVA_ALLOW_INSECURE_LOCAL_BASE=1 and restricted to loopback hosts.
+Anything else is rejected with a clear error (anti-SSRF / anti-phishing).
+"""
 
 import os
 
@@ -18,10 +25,48 @@ OFFICIAL_DOMAIN = "zixinova.com"
 # Tests / offline runs point ZIXINOVA_API_BASE at a local mock server.
 DEFAULT_API_BASE = "https://www.zixinova.com"
 ENV_API_BASE = "ZIXINOVA_API_BASE"
+ENV_ALLOW_LOCAL_BASE = "ZIXINOVA_ALLOW_INSECURE_LOCAL_BASE"
+
+OFFICIAL_HOSTS = ("zixinova.com", "www.zixinova.com")
+LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
+
+
+class BaseURLNotAllowed(Exception):
+    """Raised when a configured upstream base URL is not on the allowlist."""
+
+
+def _local_mock_allowed() -> bool:
+    return os.environ.get(ENV_ALLOW_LOCAL_BASE, "") == "1"
+
+
+def validate_base_url(url: str) -> str:
+    """Return the normalized base URL if allowlisted, else raise.
+
+    Rules (B-4):
+      - official hosts (zixinova.com / www.zixinova.com) over https only;
+      - local mock: only when ZIXINOVA_ALLOW_INSECURE_LOCAL_BASE=1 AND the
+        host is 127.0.0.1 / localhost / ::1 (plain http acceptable there);
+      - everything else is rejected.
+    """
+    from urllib.parse import urlparse
+
+    base = (url or "").strip().rstrip("/")
+    parsed = urlparse(base)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme == "https" and (host == OFFICIAL_DOMAIN or host.endswith("." + OFFICIAL_DOMAIN)):
+        return base
+    if parsed.scheme == "http" and host in LOCAL_HOSTS and _local_mock_allowed():
+        return base
+    raise BaseURLNotAllowed(
+        f"上游地址不被允许 / upstream base URL not allowlisted: {base!r}. "
+        f"仅允许 https://{OFFICIAL_DOMAIN} (及 www.)；本地 mock 需 "
+        f"{ENV_ALLOW_LOCAL_BASE}=1 且目标为 127.0.0.1/localhost/::1。"
+    )
 
 
 def api_base() -> str:
-    return os.environ.get(ENV_API_BASE, DEFAULT_API_BASE).rstrip("/")
+    """Allowlisted upstream base URL; raises BaseURLNotAllowed otherwise."""
+    return validate_base_url(os.environ.get(ENV_API_BASE, DEFAULT_API_BASE))
 
 
 # --- HTTP transport ----------------------------------------------------------
@@ -45,6 +90,8 @@ def http_port() -> int:
 # --- Timeouts (PRD: single tool call timeout controllable, default <= 30s) ---
 ENV_REQUEST_TIMEOUT = "ZIXINOVA_REQUEST_TIMEOUT"
 ENV_HUMAN_TIMEOUT = "ZIXINOVA_HUMAN_TIMEOUT"
+# B-1: loopback page TTL must never exceed the default 300s.
+MAX_HUMAN_TIMEOUT = 300.0
 
 
 def request_timeout() -> float:
@@ -60,11 +107,13 @@ def human_timeout() -> float:
 
     Human-in-the-loop steps (password / email verification code / full key
     delivery) inherently need more than 30s; raise this for slow users.
+    Hard-capped at MAX_HUMAN_TIMEOUT (300s) per B-1.
     """
     try:
-        return float(os.environ.get(ENV_HUMAN_TIMEOUT, "300"))
+        value = float(os.environ.get(ENV_HUMAN_TIMEOUT, "300"))
     except ValueError:
-        return 300.0
+        value = 300.0
+    return min(value, MAX_HUMAN_TIMEOUT)
 
 
 # --- Credential storage -------------------------------------------------------
@@ -72,6 +121,11 @@ ENV_CRED_BACKEND = "ZIXINOVA_CRED_BACKEND"  # "auto" | "keychain" | "file"
 ENV_CREDS_DIR = "ZIXINOVA_CREDS_DIR"  # file fallback directory
 DEFAULT_CREDS_DIR = os.path.expanduser("~/.zixinova-mcp")
 KEYCHAIN_SERVICE = "zixinova-mcp"
+
+# --- Audit logging (docs/audit-logging.md) ------------------------------------
+# Path to the JSONL audit log; "off" / "0" / "false" disables it entirely.
+ENV_AUDIT_LOG = "ZIXINOVA_AUDIT_LOG"
+DEFAULT_AUDIT_LOG = os.path.join(DEFAULT_CREDS_DIR, "audit.log")
 
 # OpenAI-compatible / Anthropic-compatible endpoints (PRD F4)
 OPENAI_BASE_URL = "https://www.zixinova.com/v1"

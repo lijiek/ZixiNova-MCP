@@ -72,12 +72,22 @@ def test_input_schemas_are_valid_json_schema(tools):
 
 
 def test_sensitive_params_not_in_schemas(tools):
-    """Passwords / codes must never be tool arguments (PRD F5)."""
-    forbidden = {"password", "verification_code", "access_token", "api_key"}
+    """Passwords / codes / emails must never be tool arguments (PRD F5, B-3)."""
+    forbidden = {"password", "verification_code", "access_token", "api_key",
+                 "email"}
     for name, t in tools.items():
         props = (t.input_schema or {}).get("properties", {})
         bad = forbidden.intersection(props)
         assert not bad, f"{name} accepts secret params: {bad}"
+
+
+def test_register_collects_email_via_loopback_not_schema(tools):
+    """B-3: zixinova_register takes only non-secret identifiers as args."""
+    schema = tools["zixinova_register"].input_schema
+    props = set(schema.get("properties", {}))
+    assert props <= {"username", "confirm", "aff_code"}
+    assert "email" not in props and "password" not in props
+    assert "verification_code" not in props and "api_key" not in props
 
 
 async def test_side_effect_tools_require_confirm(server):
@@ -93,7 +103,7 @@ async def test_side_effect_tools_require_confirm(server):
 
 def _args_for(name: str) -> dict:
     return {
-        "zixinova_register": {"username": "u", "email": "u@example.com", "confirm": False},
+        "zixinova_register": {"username": "u", "confirm": False},
         "zixinova_create_api_key": {"name": "k", "confirm": False},
         "zixinova_revoke_api_key": {"key_id": 1, "confirm": False},
     }[name]

@@ -12,12 +12,15 @@ Implements PRD F1-F6:
 
 from __future__ import annotations
 
+import functools
+import json
+import time
 from typing import Annotated, Any
 
 from mcp.server.mcpserver import MCPServer
 from pydantic import Field
 
-from . import config, loopback
+from . import audit, config, loopback
 from .keychain import CredentialStore
 from .redact import SafeToolError, mask_key, redact_dict, redact_exception, redact_text, redact_value
 from .zix_api import ZixiNovaClient
@@ -62,6 +65,50 @@ def _confirm_guard(confirm: bool, what: list[str], verb: str) -> dict[str, Any] 
     }
 
 
+def _outcome_from_result(res: Any) -> tuple[str, str | None]:
+    """Map a tool result's status field to an audit outcome (whitelist-safe)."""
+    try:
+        payload: Any = getattr(res, "structuredContent", None)
+        if not payload and getattr(res, "content", None):
+            payload = json.loads(res.content[0].text)
+        status = str((payload or {}).get("status", "ok"))
+    except Exception:  # noqa: BLE001 - audit must never break the tool result
+        return "success", None
+    return {
+        "ok": "success",
+        "error": "client_error",
+        "timeout": "aborted",
+        "needs_confirmation": "denied",
+    }.get(status, "success"), None
+
+
+def _wrap_audited(server: MCPServer) -> None:
+    """B-5: structured call audit at the tool boundary (field whitelist only)."""
+    original = server.call_tool
+
+    @functools.wraps(original)
+    async def audited(name, arguments, context=None):
+        started = time.monotonic()
+        audit.log_event("tool_call", tool=name)
+        try:
+            res = await original(name, arguments, context)
+        except Exception as exc:  # noqa: BLE001
+            audit.log_event(
+                "tool_result", tool=name, outcome="upstream_error",
+                error_code=type(exc).__name__,
+                duration_ms=int((time.monotonic() - started) * 1000),
+            )
+            raise
+        outcome, error_code = _outcome_from_result(res)
+        audit.log_event(
+            "tool_result", tool=name, outcome=outcome, error_code=error_code,
+            duration_ms=int((time.monotonic() - started) * 1000),
+        )
+        return res
+
+    server.call_tool = audited  # type: ignore[method-assign]
+
+
 def build_server() -> MCPServer:
     server = MCPServer(
         name="zixinova-mcp",
@@ -71,6 +118,7 @@ def build_server() -> MCPServer:
     )
     creds = CredentialStore()
     client = ZixiNovaClient()
+    _wrap_audited(server)
 
     def _load_saved_token() -> None:
         token = creds.get("access_token")
@@ -172,19 +220,18 @@ def build_server() -> MCPServer:
     @server.tool(
         name="zixinova_register",
         description=(
-            "走智信创达 (ZixiNova) 官方注册流程创建新账号：先向用户邮箱发送验证码，"
-            "然后弹出本地 127.0.0.1 回环页面，请用户去邮箱查看验证码并在本地页面回填"
-            " (verification_code) 与设置密码 (password)，密码与验证码绝不经过 AI 对话。"
-            "支持 aff_code 推广码。副作用操作：会在平台创建账号，需要 confirm=true。"
-            "Register a new ZixiNova account via the official flow with email "
-            "verification code (human-in-the-loop; password/code entered on a local "
-            "loopback page, never in this conversation). Side effect: creates an "
-            "account; requires confirm=true. "
+            "走智信创达 (ZixiNova) 官方注册流程创建新账号：弹出本地 127.0.0.1 回环"
+            "页面，邮箱、密码、邮箱验证码全部在该本地页面填写 (页面上点「发送验证码」"
+            "后去邮箱查收再回填)，邮箱/密码/验证码绝不经过 AI 对话，也不作为本工具"
+            "参数。username 可作为参数 (非机密)。支持 aff_code 推广码。副作用操作："
+            "会在平台创建账号，需要 confirm=true。Register a new ZixiNova account: "
+            "email, password and verification code are all entered on the local "
+            "loopback page (never tool arguments, never in this conversation). "
+            "Side effect: creates an account; requires confirm=true. "
         ) + _kw_common(),
     )
     def zixinova_register(
-        username: Annotated[str, Field(description="要注册的用户名")],
-        email: Annotated[str, Field(description="接收验证码的邮箱地址")],
+        username: Annotated[str, Field(description="要注册的用户名 (非机密)")],
         confirm: Annotated[bool, Field(
             description="必须在用户同意创建账号后设为 true 才会执行注册",
         )] = False,
@@ -195,20 +242,26 @@ def build_server() -> MCPServer:
         try:
             guard = _confirm_guard(
                 confirm,
-                [f"将在智信创达平台 (zixinova.com) 以用户名 {username}、邮箱 {email} 创建新账号"],
+                [f"将在智信创达平台 (zixinova.com) 以用户名 {username} 创建新账号，"
+                 "并向用户在本地页面填写的邮箱发送验证码"],
                 "注册账号",
             )
             if guard:
                 return guard
-            client.send_verification(email)
+            # B-3: email joins password + verification_code on the SAME local
+            # loopback page; the page's "send code" button posts the email to a
+            # token-protected local endpoint which triggers the upstream mail.
             submitted = loopback.collect_credentials(
                 title="ZixiNova 注册 / Register 智信创达",
                 fields=[
+                    {"name": "email", "label": "邮箱 / email", "secret": False},
                     {"name": "password", "label": "设置密码 / set password", "secret": True},
                     {"name": "verification_code",
-                     "label": "邮箱验证码 / email verification code", "secret": False},
+                     "label": "邮箱验证码 / email verification code (发送后填入)",
+                     "secret": False},
                 ],
                 timeout=config.human_timeout(),
+                send_code=client.send_verification,
             )
             if not submitted:
                 return {
@@ -216,6 +269,9 @@ def build_server() -> MCPServer:
                     "message": "本地回环页面等待超时，未完成注册；验证码可能仍有效，"
                                "请重新调用本工具并让用户尽快回填。",
                 }
+            email = (submitted.get("email") or "").strip()
+            if not email:
+                return {"status": "error", "error": "本地页面未填写邮箱 / email missing."}
             client.register(
                 username=username,
                 password=submitted.get("password", ""),
@@ -224,12 +280,15 @@ def build_server() -> MCPServer:
                 aff_code=aff_code,
             )
             creds.set("username", username)
+            audit.log_event("register_submit", tool="register", outcome="success",
+                            actor=username)
+            # B-3: email must not reach the model context — not in the result.
             return {
                 "status": "ok",
                 "registered": True,
                 "username": username,
-                "email": email,
-                "message": "注册成功。下一步：调用 zixinova_login 登录，然后 zixinova_create_api_key。",
+                "message": "注册成功 (邮箱仅保存在平台侧，不回传)。下一步：调用 "
+                           "zixinova_login 登录，然后 zixinova_create_api_key。",
                 "storage_warning": creds.backend_warning(),
             }
         except Exception as exc:  # noqa: BLE001
@@ -274,12 +333,24 @@ def build_server() -> MCPServer:
             if not submitted:
                 return {"status": "timeout", "message": "本地回环页面等待超时，未完成登录。"}
             login_username = submitted.get("username") or prefill
-            data = client.login(login_username, submitted.get("password", ""))
+            try:
+                data = client.login(login_username, submitted.get("password", ""))
+            except SafeToolError as exc:
+                # B-2: one unified message; audit uses one stable error code so
+                # "user not found" vs "wrong password" stays indistinguishable.
+                audit.log_event(
+                    "login_failed", tool="login", outcome="client_error",
+                    error_code=getattr(exc, "error_code", None) or "INVALID_CREDENTIALS",
+                    actor=login_username,
+                )
+                raise
             token = data.get("access_token") or data.get("token")
             if not token:
                 return {"status": "error", "error": "登录响应中没有 access_token，请稍后重试。"}
             creds.set("access_token", token)
             creds.set("username", login_username)
+            audit.log_event("login_success", tool="login", outcome="success",
+                            actor=login_username)
             return {
                 "status": "ok",
                 "logged_in": True,
@@ -390,6 +461,8 @@ def build_server() -> MCPServer:
                 return {"status": "error",
                         "error": "平台未返回完整 Key；请到控制台 Token 页查看。"}
             creds.set(f"apikey:{name}:{token_id}", full_key)
+            audit.log_event("key_created", tool="create_api_key", outcome="success",
+                            confirm=True, target=name)
             result: dict[str, Any] = {
                 "status": "ok",
                 "created": True,
@@ -485,6 +558,8 @@ def build_server() -> MCPServer:
             if guard:
                 return guard
             client.delete_token(key_id)
+            audit.log_event("key_revoked", tool="revoke_api_key", outcome="success",
+                            confirm=True, target=str(key_id))
             return {
                 "status": "ok",
                 "revoked": True,
@@ -603,16 +678,27 @@ def build_server() -> MCPServer:
 def main() -> None:
     import sys
 
+    # B-4: fail fast on startup when the configured upstream is not allowlisted.
+    try:
+        config.api_base()
+    except config.BaseURLNotAllowed as exc:
+        print(redact_text(str(exc)), file=sys.stderr)
+        audit.log_event("server_start", outcome="client_error", error_code="BASE_URL_NOT_ALLOWED")
+        raise SystemExit(2)
     http_mode = "--http" in sys.argv
+    audit.log_event("server_start")
     server = build_server()
-    if http_mode:
-        server.run(
-            transport="streamable-http",
-            host=config.http_host(),
-            port=config.http_port(),
-        )
-    else:
-        server.run(transport="stdio")
+    try:
+        if http_mode:
+            server.run(
+                transport="streamable-http",
+                host=config.http_host(),
+                port=config.http_port(),
+            )
+        else:
+            server.run(transport="stdio")
+    finally:
+        audit.log_event("server_stop")
 
 
 if __name__ == "__main__":

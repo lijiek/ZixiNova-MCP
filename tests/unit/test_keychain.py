@@ -31,3 +31,21 @@ def test_backend_warning_for_file(tmp_path):
     warning = store.backend_warning()
     assert warning is not None
     assert "0600" in warning
+
+
+def test_keychain_failure_stderr_is_scrubbed(tmp_path, monkeypatch):
+    """B-5: a failing `security` CLI must never leak secrets from stderr."""
+    class FakeProc:
+        returncode = 51
+        stderr = 'security: SecKeychainSearch "password=SuperSecret9" failed'
+        stdout = ""
+
+    def fake_run(*args, **kwargs):
+        return FakeProc()
+
+    monkeypatch.setattr("zixinova_mcp.keychain.subprocess.run", fake_run)
+    store = CredentialStore(backend="keychain", creds_dir=str(tmp_path))
+    import pytest
+    with pytest.raises(RuntimeError) as ei:
+        store.set("access_token", "tok-123")
+    assert "SuperSecret9" not in str(ei.value)

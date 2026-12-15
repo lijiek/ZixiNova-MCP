@@ -67,7 +67,18 @@ def redact_text(text: str) -> str:
             result = pattern.sub(r"\g<1>" + MASK + r"\g<2>", result)
         else:
             result = pattern.sub(r"\g<1>" + MASK, result)
+    if result != text:
+        _note_scrub_hit()
     return result
+
+
+def _note_scrub_hit() -> None:
+    """B-5: count scrubber hits in the audit log (no content is recorded)."""
+    try:
+        from . import audit
+        audit.log_event("scrub_hit")
+    except Exception:  # noqa: BLE001 - audit must never break redaction
+        pass
 
 
 def redact_value(value: Any) -> Any:
@@ -97,7 +108,12 @@ def redact_exception(exc: BaseException) -> str:
 
 
 class SafeToolError(Exception):
-    """An error whose message is already considered non-sensitive."""
+    """An error whose message is already considered non-sensitive.
 
-    def __init__(self, message: str):
+    ``error_code`` is a stable, custom code (never upstream text) used by the
+    audit log, e.g. INVALID_CREDENTIALS for unified login failures (B-2/R8).
+    """
+
+    def __init__(self, message: str, error_code: str | None = None):
         super().__init__(redact_text(message))
+        self.error_code = error_code
