@@ -31,6 +31,9 @@ class StdioMcpClient:
         self.request_timeout = request_timeout
         self._next_id = 0
         self._notifications = queue.Queue()
+        # set by the conftest stdio fixture: path to the fake-browser URL log
+        # (the one-time-token loopback URL is only handed to the "browser")
+        self.browser_log = None
         self.proc = subprocess.Popen(
             cmd,
             stdin=subprocess.PIPE,

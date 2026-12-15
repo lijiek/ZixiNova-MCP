@@ -12,10 +12,17 @@ in PRD section 7 (plus the optional probes the server may use):
 - POST /api/verification          issue an email verification code (654321)
 - POST /api/user/register         register (requires matching code)
 - POST /api/user/login            login -> access_token
+- GET  /api/verification?email=   issue an email verification code (production contract)
+- POST /api/verification          legacy compat path (body has email, no purpose)
 - GET  /api/token/                list tokens (masked keys)
 - POST /api/token/                create token (returns id; full key via /key)
 - POST /api/token/<id>/key        retrieve full key
 - DELETE /api/token/<id>          revoke
+
+`/api/verification` accepts both shapes because the zix-contract worker is
+moving the server client from POST to ``GET ?email=`` (with POST kept only as
+a compatibility fallback): every request is recorded with its method/query/
+body in `state.verification_calls` so QA can assert the final request shape.
 
 Failure injection: POST /__ctl {"mode": "ok"|"http_4xx"|"http_5xx"|"hang"|
 "conn_close", "seconds": N} — applies to all API routes.
@@ -37,7 +44,9 @@ class MockState:
         self.users = {}   # username -> {"password","email","verified","token"}
         self.tokens = {}  # id -> {"name","key","status"}
         self.codes = {}   # email -> code
-        self.verification_requests = []
+        self.verification_requests = []  # emails only (compact view)
+        # full records: {"method","email","query_email_body_purpose","body"}
+        self.verification_calls = []
         self.next_token_id = 1
         self.mode = "ok"
         self.hang_seconds = 45
@@ -65,6 +74,28 @@ def _read_json(handler):
 def _bearer(handler):
     auth = handler.headers.get("Authorization", "")
     return auth[7:] if auth.startswith("Bearer ") else auth
+
+
+def _issue_verification_code(state, handler, method, query, body):
+    """Record and answer a verification-code request, whichever shape it takes.
+
+    Production contract (verified 2026-12-15): GET /api/verification?email=...
+    with no purpose field. POST is kept as a compatibility path only.
+    """
+    if method == "GET":
+        email = (query.get("email") or [""])[0]
+    else:
+        email = body.get("email", "")
+    with state.lock:
+        state.codes[email] = "654321"
+        state.verification_requests.append(email)
+        state.verification_calls.append({
+            "method": method,
+            "email": email,
+            "query": query if method == "GET" else {},
+            "body": dict(body) if isinstance(body, dict) else {},
+        })
+    _send(handler, 200, {"success": True, "message": "verification code sent (mock)"})
 
 
 def make_handler(state):
@@ -123,6 +154,10 @@ def make_handler(state):
                     _send(self, 401, {"success": False, "message": "not authenticated"})
                     return
                 _send(self, 200, {"success": True, "data": {"username": user["email"].split("@")[0], "email": user["email"]}})
+            elif path == "/api/verification":
+                # production contract: GET /api/verification?email=<urlencoded>
+                _issue_verification_code(state, self, "GET",
+                                         urllib.parse.parse_qs(parsed.query), {})
             elif path == "/api/user/models":
                 _send(self, 200, {"success": True, "data": ["mock-model-a", "mock-model-b"]})
             elif path == "/api/token/":
@@ -146,11 +181,8 @@ def make_handler(state):
                 return
             data = _read_json(self)
             if path == "/api/verification":
-                email = data.get("email", "")
-                with state.lock:
-                    state.codes[email] = "654321"
-                    state.verification_requests.append(email)
-                _send(self, 200, {"success": True, "message": "verification code sent (mock)"})
+                # compatibility path only; production uses the GET ?email= shape
+                _issue_verification_code(state, self, "POST", {}, data)
             elif path == "/api/user/register":
                 username = data.get("username", "")
                 code = data.get("verification_code")

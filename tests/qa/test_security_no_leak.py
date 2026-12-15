@@ -57,6 +57,7 @@ ALLOWLIST_SUBSTRINGS = [
     "deadbeef",   # synthetic doc example (security-review docs)
     "verify",     # fake key sk-verify*** in scripts/verify_loopback.py
     "plain_pw",   # test fixture constant in tests/unit/test_redact.py
+    "demokey-b1-once-",  # synthetic one-shot display secret in tests/unit/test_loopback.py
 ]
 
 SECRET_PATTERNS = [

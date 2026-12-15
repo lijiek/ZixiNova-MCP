@@ -16,6 +16,7 @@ from conftest import (
     TOOL_REGISTER,
     TOOL_STATUS,
     call_tool,
+    call_tool_via_loopback,
     login_user,
     register_user,
     require_tools,
@@ -102,3 +103,40 @@ def test_email_verification_human_loop(mock_upstream, stdio_client):
     assert "验证码" in (info.get("page_html") or ""), "loopback page lacks the email-code prompt"
     # wrong code must be rejected by the upstream (registered only with the right one)
     assert mock_upstream.state.codes.get(email) == MOCK_CODE
+
+
+@pytest.mark.xfail(
+    reason="known contract defect owned by zix-contract worker: src still POSTs "
+           "/api/verification with purpose; GET ?email= change pending merge",
+    strict=False,
+)
+def test_verification_request_contract(mock_upstream, stdio_client):
+    """QA-38: the final upstream verification request is GET /api/verification?email=... with no purpose field.
+
+    Production contract (verified 2026-12-15, TokenNexus router/api-router.go):
+    the endpoint reads c.Query("email"); POST /api/verification returns 404
+    there and the purpose is a fixed server-side constant. The mock accepts the
+    legacy POST shape only as a compatibility path, and every request is
+    recorded in state.verification_calls so the FINAL request shape is asserted.
+
+    While src/zixinova_mcp/zix_api.py still POSTs {"email", "purpose":
+    "register"}, this is a known contract defect owned by the zix-contract
+    worker (their landed change switches send_verification to GET ?email= with
+    a POST fallback and no purpose); the xfail auto-passes once that merges.
+    """
+    require_tools(stdio_client, TOOL_REGISTER)
+    username = unique_username()
+    reg, _, email = register_user(stdio_client, mock_upstream, username)
+    _payload(reg)  # register succeeded -> a code was requested and consumed
+    calls = [c for c in mock_upstream.state.verification_calls if c.get("email") == email]
+    assert calls, f"no verification request reached the upstream for {email}"
+    final = calls[-1]
+    assert final["method"] == "GET", (
+        f"final verification request must be GET (production contract), got: {final}"
+    )
+    assert (final["query"].get("email") or [""])[0] == email, (
+        f"GET must carry the email as a query parameter: {final}"
+    )
+    assert not final["body"], f"GET must have no request body: {final}"
+    for call in calls:
+        assert "purpose" not in (call["body"] or {}), f"purpose leaked into request body: {call}"
