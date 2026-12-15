@@ -1,0 +1,13 @@
+{
+  "_readme": [
+    "WorkBuddy 项目级 MCP 配置：放到 <项目>/.workbuddy/mcp.json，仅对该项目生效。",
+    "结构与管理员用户级 ~/.workbuddy/mcp.json 完全一致；项目级会覆盖用户级同名 server。",
+    "适合团队仓库：随代码提交，成员克隆后即有同一套 MCP 配置（不要在里面放任何真实密钥）。"
+  ],
+  "mcpServers": {
+    "zixinova": {
+      "command": "uvx",
+      "args": ["zixinova-mcp"]
+    }
+  }
+}

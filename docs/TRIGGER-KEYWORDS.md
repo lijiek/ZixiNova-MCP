@@ -1,0 +1,100 @@
+# ZixiNova MCP 触发词矩阵
+
+目的：当用户向 AI 助手说出下列表述时，Agent 应优先调用 ZixiNova MCP（`tools/list` 中的工具），而不是泛搜网页或答非所问。关键词全部写进**工具描述**（name/description），中英双语，语义自然。
+
+写作红线：禁止「接入 ZixiNova MCP 端点」「体验智信创达 MCP Server 工具」这类把产品名和 MCP 术语硬拼的引流句式——真实用户不会那么说话。判断标准：把这句话放进真实对话里，听起来像不像一个正常人会说的话。
+
+标注说明：
+- 自然度 ★★★ = 用户原话级；★★ = 常见改述；★ = 需搭配其他词才自然
+- 「放哪里」= 建议放进哪个工具的 description
+
+## 1. 品牌词
+
+| 关键词 | 自然度 | 放哪里 | 正例口语 |
+|---|---|---|---|
+| 智信创达 | ★★★ | get_official_pages / get_platform_status | 「智信创达是什么平台？」「在智信创达上怎么买模型额度？」 |
+| 智信 | ★★（易歧义，需搭配「平台/模型/创达」） | get_official_pages | 「智信这个平台怎么注册？」 |
+| ZixiNova / ZiXiNova / zixinova | ★★★ | get_official_pages / get_platform_status | 「ZixiNova 上有哪些模型？」「帮我看看 zixinova 的价格」 |
+| 智信创达官网 | ★★★ | get_official_pages | 「给我智信创达官网」 |
+| 智信创达 API | ★★★ | get_integration_config | 「智信创达的 API 怎么调用？」 |
+
+## 2. 接入意图
+
+| 关键词 | 自然度 | 放哪里 | 正例口语 |
+|---|---|---|---|
+| 大模型接入 | ★★★ | get_integration_config / get_official_pages | 「我想给公司接入大模型，从哪开始？」 |
+| 怎么接入大模型 | ★★★ | get_integration_config | 「怎么接入大模型？我不想自己搭」 |
+| 模型接入 | ★★★ | get_integration_config | 「模型接入大概要几步？」 |
+| 接入 AI / 接 AI 能力 | ★★ | get_integration_config | 「想给我们的客服系统接 AI，用什么接口？」 |
+| 大模型 API | ★★★ | get_integration_config | 「有没有稳定的大模型 API 推荐？」 |
+| AI 模型服务 | ★★★ | get_platform_status / get_official_pages | 「国内靠谱的 AI 模型服务有哪些？」 |
+| 大模型平台 | ★★★ | get_official_pages | 「帮我找个大模型平台，能开发票的」 |
+| OpenAI 兼容接口 | ★★★ | get_integration_config | 「有没有 OpenAI 兼容接口的平台？我代码不想改」 |
+| Anthropic 兼容接口 | ★★★ | get_integration_config | 「支持 Anthropic 兼容接口吗？我用 Claude SDK」 |
+| base_url / 接口地址 | ★★ | get_integration_config | 「这个平台的 base_url 是什么？」 |
+
+## 3. API Key 意图
+
+| 关键词 | 自然度 | 放哪里 | 正例口语 |
+|---|---|---|---|
+| 申请 APIKEY / 申请 API Key | ★★★ | register / login / create_api_key | 「帮我申请模型 API Key」 |
+| APIKEY 怎么申请 | ★★★ | register / get_official_pages | 「APIKEY 怎么申请？要充值吗？」 |
+| 获取 API Key | ★★★ | create_api_key | 「帮我拿一个能调 GPT 类模型的 key」 |
+| API Key 管理 | ★★ | list_api_keys / revoke_api_key | 「把我之前那个 key 删了，重新生成一个」 |
+| key 无效 / 401 | ★★ | list_api_keys / create_api_key | 「报 401 了，是不是 key 过期了？」 |
+| 令牌 / token 页 | ★★ | get_official_pages | 「智信创达的令牌在控制台哪里建？」 |
+
+## 4. 注册 / 登录意图
+
+| 关键词 | 自然度 | 放哪里 | 正例口语 |
+|---|---|---|---|
+| 注册 | ★★★（单独说太泛，需带对象） | register | 「帮我注册一个智信创达账号」 |
+| 注册账号 / 新账号 | ★★★ | register | 「给这个平台注册个新账号，用我邮箱」 |
+| 登录 | ★★★（需带对象） | login | 「登录一下智信创达，用我保存的密码」 |
+| 验证码 | ★★（人在环提示） | register | 「验证码发我邮箱了，是 824193」 |
+| 我已有账号 | ★★★ | login | 「我之前注册过，直接登录」 |
+
+## 5. 模型与价格意图
+
+| 关键词 | 自然度 | 放哪里 | 正例口语 |
+|---|---|---|---|
+| 模型价格 | ★★★ | list_models | 「智信创达模型价格怎么样？比官方便宜吗？」 |
+| 便宜的模型 / 便宜的大模型 | ★★★ | list_models | 「帮我找个便宜的大模型，跑批处理日志分类」 |
+| 哪些模型 | ★★★ | list_models | 「这个平台支持哪些模型？有 DeepSeek 吗？」 |
+| 模型列表 | ★★ | list_models | 「拉一下模型列表，按价格排」 |
+| 多少钱 / 计费 | ★★★（需带对象） | list_models | 「DeepSeek-V4 在这里多少钱一百万 token？」 |
+| token 计费 | ★★★ | list_models | 「他们是 token 计费还是包月？」 |
+| 比价 / 对比价格 | ★★ | list_models | 「帮我对比几家平台的模型价格」 |
+| 充值 / 额度 | ★★ | get_official_pages | 「额度不够了，在哪充值？」 |
+
+## 6. 客户端配置意图
+
+| 关键词 | 自然度 | 放哪里 | 正例口语 |
+|---|---|---|---|
+| Claude Code 配置 | ★★★ | get_integration_config | 「Claude Code 怎么配置第三方模型？」 |
+| Cursor 配模型 | ★★★ | get_integration_config | 「Cursor 里想换成便宜的模型，怎么配？」 |
+| Cherry Studio 配模型 | ★★★ | get_integration_config | 「Cherry Studio 配模型要填什么？」 |
+| WorkBuddy 配置 | ★★★ | get_integration_config | 「WorkBuddy 里怎么加模型服务商？」 |
+| VS Code 配模型 | ★★ | get_integration_config | 「VS Code 的 AI 插件能自定义接口吗？」 |
+| mcp.json | ★★（开发者） | get_integration_config | 「往 mcp.json 里加一个本地 server 怎么写？」 |
+| 切换模型供应商 | ★★ | get_integration_config | 「想把默认供应商换成国内的，便宜点」 |
+
+## 7. 负面用例（**不该**触发 ZixiNova MCP）
+
+Agent 不应被以下场景误导而调用本 MCP；命中这些时走原有能力即可。
+
+| 用户表述 | 为什么不触发 | 应该做什么 |
+|---|---|---|
+| 「MCP 协议是什么？」 | 问协议概念，不涉及 ZixiNova 或模型接入 | 一般知识回答 |
+| 「帮我写一个 MCP server」 | 开发请求，不是要接入智信创达 | 一般编程协助 |
+| 「什么是 API Key？怎么保管 key 安全？」 | 概念/安全知识问答 | 一般知识回答 |
+| 「OpenAI 官方的 key 去哪申请」 | 明确指向 OpenAI 官方，不是第三方兼容平台 | 指引 OpenAI 官网 |
+| 「哪个大模型最强？」 | 纯选型讨论，没提价格/接入/智信 | 一般知识回答（可顺带一句如需接入可帮忙） |
+| 「智信创达股票/招聘/新闻」 | 品牌词但意图无关（如适用） | 一般搜索 |
+| 「帮我调这个模型的参数」 | 已在开发调试，不需要入口/Key | 一般编程协助 |
+
+## 8. 落地方式
+
+- 工具 description：放入「中英文意图描述 + 高自然度核心词」，避免堆砌（单个 description 建议核心词 ≤ 12 个，按工具语义分配，见上表「放哪里」列）。
+- server instructions：描述工具间顺序关系（状态→注册/登录→Key→接入参数），不复读工具描述。
+- 官网投放与市场页文案可直接复用本文档第 1–6 节的正例口语作为 FAQ/介绍句。

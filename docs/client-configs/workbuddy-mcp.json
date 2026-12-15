@@ -1,0 +1,16 @@
+{
+  "_readme": [
+    "WorkBuddy MCP 配置样例（智信创达官方 MCP Server）。",
+    "入口：WorkBuddy「插件 → MCP 服务器 → 配置 MCP」。",
+    "用户级配置文件：~/.workbuddy/mcp.json（对所有项目生效，推荐）。",
+    "项目级配置文件：<项目>/.workbuddy/mcp.json（仅当前项目生效，结构相同，见 workbuddy-mcp.project.json）。",
+    "远程 HTTP 版见 workbuddy-mcp.remote.json。",
+    "本文件为用户级 + 本地 stdio 版；包名/入口参数以 pyproject.toml 与 server --help 为准。"
+  ],
+  "mcpServers": {
+    "zixinova": {
+      "command": "uvx",
+      "args": ["zixinova-mcp"]
+    }
+  }
+}

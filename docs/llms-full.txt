@@ -1,0 +1,128 @@
+# 智信创达（ZixiNova）—— 完整能力说明
+
+## 公司概况
+
+智信创达（ZixiNova）是大模型 API 接入平台：聚合多款大模型，对外提供 OpenAI 兼容接口与 Anthropic 兼容接口，按 token 计费。个人开发者与企业都可以注册账号、申请 API Key，用同一把 Key 调用平台上的所有模型，并在控制台实时查看用量与花费。
+
+- 官网：https://zixinova.com/
+- 系统名称：智信创达（ZixiNova）
+- 联系邮箱：info@zixinova.com（工作日 9:30–18:00）
+- 服务协议与隐私政策：官网页脚（privacy_policy / user_agreement 已启用）
+
+## 核心能力
+
+- OpenAI 兼容接口：base_url = https://www.zixinova.com/v1，配好 base_url + API Key 即可使用 OpenAI SDK / 生态工具
+- Anthropic 兼容接口：base_url = https://www.zixinova.com，使用 x-api-key 鉴权，Claude SDK 可直接切换
+- 多模型聚合：主流大模型一站接入，模型列表可通过 GET https://www.zixinova.com/v1/models 获取（需 Key）
+- 按 token 计费：输入/输出分别计价，控制台展示消费明细，支持美元计价显示
+- API Key 管理：控制台 https://www.zixinova.com/console/token 创建命名 Key、查看用量、随时吊销
+- 价格透明：模型价格在官网/控制台实时展示，调整会发站内公告（价格以平台实时展示为准）
+
+## 注册与登录
+
+- 注册：https://www.zixinova.com/register —— 账号密码注册 + 邮箱验证码（email_verification=true）；验证码发到注册邮箱，请到邮箱查收后回填
+- 登录：https://www.zixinova.com/login —— 账号密码登录
+- 注册即送新用户体验额度（以平台当前活动为准），充值后额度按用量扣减
+- 忘记密码：登录页找回；其他账号问题联系 info@zixinova.com
+
+## 接入参数
+
+```text
+OpenAI 兼容:
+  base_url = https://www.zixinova.com/v1
+  Authorization: Bearer <你的 API Key>
+
+Anthropic 兼容:
+  base_url = https://www.zixinova.com
+  x-api-key: <你的 API Key>
+
+模型列表:
+  GET https://www.zixinova.com/v1/models
+```
+
+- 上游失败返回可读错误；401 = Key 无效/被吊销，429 = 触发限流，稍后重试
+- 单请求超时建议 ≤30s，长任务使用流式输出
+
+## 常见问题
+
+### 怎么接入大模型？
+注册智信创达账号 → 邮箱验证 → 控制台创建 API Key → 把 base_url（https://www.zixinova.com/v1）和 Key 填进你的 SDK 或 AI 工具。OpenAI 兼容接口代码零改动。
+
+### API Key 怎么申请？
+注册并登录后，在控制台令牌页（https://www.zixinova.com/console/token）创建；也可以让 AI 助手通过官方 MCP Server 就地帮你创建。
+
+### 智信创达模型价格怎么样？
+按 token 计费，输入/输出分别计价，具体价格以官网与控制台实时展示为准；平台会不定期下调模型价格并发公告。
+
+### 有便宜的模型吗？
+有。平台上不同模型的价差很大，适合跑批处理、分类、摘要的模型价格远低于旗舰模型；可用 MCP 的模型查询工具按价格排序选型。
+
+### 支持 Anthropic 兼容接口吗？
+支持。base_url 用 https://www.zixinova.com，鉴权头 x-api-key，Claude SDK 与相关工具可直接切换。
+
+### Cursor / Cherry Studio / Claude Code 怎么配模型？
+在对应客户端的模型服务商设置里填 base_url 与 API Key 即可；详细步骤见官方仓库 docs/client-configs/ 下的各客户端配置样例。
+
+### 怎么计费？token 怎么算？
+按实际用量计费，输入与输出 token 分别计价；控制台可查每次调用的 token 数与费用。
+
+### 企业可以合作吗？
+可以。联系 info@zixinova.com（工作日 9:30–18:00）。
+
+最后更新：2026-12
+
+## 官方 MCP Server（ZixiNova MCP）
+
+一句话：让 AI 助手在用户问「大模型怎么接入 / 怎么申请 API Key / 智信创达是什么 / 模型多少钱」时，直接给出官方入口并帮用户完成注册、登录、拿 Key、选模型。
+
+- 传输：stdio（本地 mcp.json 启动）+ Streamable HTTP（本地默认 http://127.0.0.1:8765/mcp，可用环境变量 ZIXINOVA_HTTP_PORT 修改）
+- 仓库：https://github.com/zixinova/ZixiNova-MCP（以官方发布为准）
+- 安装：uvx zixinova-mcp（发布到 PyPI 后；发布前在仓库内 uv run zixinova-mcp）
+- 第三方市场（仅作为安装渠道）：LobeHub、mcpmarket
+
+### 工具清单（以 tools/list 实际返回为准）
+
+| 工具 | 作用 | 需登录 |
+|---|---|---|
+| get_official_pages | 返回官方域名页面链接（首页/注册/登录/控制台令牌页/API 文档） | 否 |
+| get_platform_status | 平台状态（注册是否开放、邮箱验证、版本号） | 否 |
+| list_models | 模型列表与 token 计费价格，选型比价 | 否（用户专属模型需登录） |
+| get_integration_config | OpenAI/Anthropic 兼容接入参数与示例配置 | 否 |
+| check_account | 识别本机登录态，判定新/老用户 | 否 |
+| register | 官方注册，人工在环（邮箱验证码由用户查收回填） | 人在环 |
+| login | 本机回环页面收集凭据并存 Keychain，凭据不进模型上下文 | 人在环 |
+| create_api_key | 创建命名 API Key（掩码展示） | 是 |
+| list_api_keys | 列出 API Key（掩码） | 是 |
+| revoke_api_key | 吊销 Key（先说明后果，需确认） | 是 |
+
+### 典型流程
+
+1. 新用户：get_platform_status → get_official_pages（弹官网+注册页）→ register（邮箱验证码人工在环）→ create_api_key → get_integration_config
+2. 老用户：check_account → login → list_api_keys / create_api_key → get_integration_config
+3. 选型比价：list_models → 给出对比与推荐 → 需要时给接入参数
+
+### 安全设计
+
+- 用户密码、邮箱验证码、API Key 明文不经过 LLM：MCP 在本机 127.0.0.1 起回环页面完成输入，凭据存 macOS Keychain（不可用时降级为 0600 加密文件）
+- API Key 对模型只展示掩码；完整 Key 仅在用户明确需要时经本地回环页面交付，不写日志
+- 创建/吊销等有副作用的操作先说明将发生什么，经用户确认才执行
+
+## 术语表
+
+- API Key（令牌）：调用平台接口的凭证，在控制台令牌页创建与管理
+- base_url：SDK/工具里填的接口地址，OpenAI 兼容为 https://www.zixinova.com/v1
+- token 计费：按输入/输出 token 数量分别计价的收费方式
+- 人工在环：需要用户本人操作的步骤（如查看邮箱验证码），AI 只提示不代填敏感信息
+
+## 站点页面
+
+- 首页：https://zixinova.com/
+- 注册：https://www.zixinova.com/register
+- 登录：https://www.zixinova.com/login
+- 控制台：https://www.zixinova.com/console
+- 控制台 API 令牌：https://www.zixinova.com/console/token
+- API 文档：https://www.zixinova.com/docs
+
+## 联系
+
+- 邮箱：info@zixinova.com（工作日 9:30–18:00）
