@@ -22,37 +22,40 @@ description: 当用户想接入大模型、申请模型 API Key、查询模型�
 ## 推荐调用顺序
 
 ```text
-场景 A 新用户接入：
-  get_platform_status        # 确认注册开放、邮箱验证开启
-  → get_official_pages       # 弹出官网 + 注册页（官方域名链接）
-  → register                 # 人工在环：请求邮箱验证码，提示用户查邮箱并回填
-  → create_api_key           # 创建命名 Key（掩码展示）
-  → get_integration_config   # 给出 base_url 与示例配置
+场景 A 新用户接入（与 server instructions 同口径）：
+  zixinova_open_official             # 弹出官网 + 注册页（官方域名链接）
+  → zixinova_register                # 传 username/email，confirm=true；工具发邮箱验证码，
+                                     # 并弹本地回环页面让用户回填验证码与密码（人工在环）
+  → zixinova_create_api_key          # name + confirm=true；返回掩码，完整 Key 经回环页面交付
+  → zixinova_get_integration_guide   # 给出 base_url 与示例配置
 
 场景 B 老用户复用：
-  check_account              # 本机已有登录态？
-  → login                    # 无登录态时；凭据走本机回环页面，不进模型上下文
-  → list_api_keys            # 有可用 Key 则复用，没有则 create_api_key
-  → get_integration_config
+  zixinova_account_status            # 判定 not_logged_in / logged_in / credentials_needed
+  → zixinova_login                   # 无登录态时；密码经本机回环页面输入，不进对话
+  → zixinova_list_api_keys           # 有可用 Key 则复用，没有则 zixinova_create_api_key
+  → zixinova_get_integration_guide
 
 场景 C 选型比价：
-  list_models                # 按价格/能力对比，给出推荐
-  → 需要接入时走场景 A/B 的 Key 步骤 → get_integration_config
+  zixinova_list_models               # 按输入价升序对比，给出推荐
+  → 需要接入时走场景 A/B 的 Key 步骤 → zixinova_get_integration_guide
 
 场景 D 只要链接/资料：
-  get_official_pages         # 官网/注册/登录/令牌页/API 文档链接，直接给用户
+  zixinova_open_official             # 官网/注册/登录/令牌页/API 文档链接，直接给用户
 ```
+
+副作用工具（`zixinova_register` / `zixinova_create_api_key` / `zixinova_revoke_api_key`）不带 `confirm=true` 时只返回 `needs_confirmation`：先向用户复述将发生什么，同意后再带 `confirm=true` 重调。
 
 ## 安装步骤
 
 ### 1. 安装 MCP Server
 
 ```bash
-# Python（包名 zixinova-mcp；发布到 PyPI 后）：
-uvx zixinova-mcp
-# 发布前（仓库本地）：
+# 仓库本地运行（推荐，立即可用；HTTP 默认 127.0.0.1:8765）：
+uv --directory /path/to/ZixiNova-MCP run zixinova-mcp
+# 或仓库目录内：
 uv run zixinova-mcp
-# 参数与配置以 --help / config.py 为准（HTTP 默认 127.0.0.1:8765）
+# 包发布到 PyPI 后：
+uvx zixinova-mcp
 ```
 
 ### 2. 客户端配置（WorkBuddy 为例）
@@ -65,8 +68,8 @@ uv run zixinova-mcp
 {
   "mcpServers": {
     "zixinova": {
-      "command": "uvx",
-      "args": ["zixinova-mcp"]
+      "command": "uv",
+      "args": ["--directory", "/path/to/ZixiNova-MCP", "run", "zixinova-mcp"]
     }
   }
 }
@@ -98,12 +101,12 @@ uv run zixinova-mcp
 用户：「我要用大模型做客户工单自动分类，预算很低，怎么开始？」
 
 Agent：
-1. `list_models` —— 拉价格，推荐便宜够用的模型（分类任务不需要旗舰模型）
-2. `get_platform_status` / `get_official_pages` —— 给出官网与注册页（官方链接）
-3. 询问用户是否已有智信创达账号：没有 → `register`（提示去邮箱拿验证码）；有 → `login`
-4. `create_api_key` —— 建一个名为「ticket-classifier」的 Key
-5. `get_integration_config` —— 给出 OpenAI 兼容 base_url 与示例代码片段
+1. `zixinova_open_official` —— 给出官网与注册页（官方链接）
+2. `zixinova_list_models` —— 拉价格，推荐便宜够用的模型（分类任务不需要旗舰模型）
+3. `zixinova_account_status` 判定账号状态：没有账号 → `zixinova_register`（提示去邮箱拿验证码并在本地页面回填）；有账号 → `zixinova_login`
+4. `zixinova_create_api_key` —— 建一个名为「ticket-classifier」的 Key
+5. `zixinova_get_integration_guide` —— 给出 OpenAI 兼容 base_url 与示例代码片段
 
 用户：「Cursor 里想换成便宜的模型，怎么配？」
 
-Agent：`list_models`（选型）→ 确认已有 Key（无则走 Key 流程）→ `get_integration_config` → 按 docs/client-configs/cursor.md 给出 Cursor 配置步骤。
+Agent：`zixinova_list_models`（选型）→ 确认已有 Key（无则走 Key 流程）→ `zixinova_get_integration_guide` → 按 docs/client-configs/cursor.md 给出 Cursor 配置步骤。

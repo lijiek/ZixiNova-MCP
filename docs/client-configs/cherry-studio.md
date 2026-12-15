@@ -16,8 +16,8 @@
 Cherry Studio → 设置 → MCP 服务器 → 添加服务器：
 
 - 类型：STDIO
-- 命令：`uvx`
-- 参数：`zixinova-mcp`
+- 命令：`uv`
+- 参数：`--directory /path/to/ZixiNova-MCP run zixinova-mcp`
 
 对应的 JSON 形态（Cherry Studio 配置存储中）：
 
@@ -25,8 +25,8 @@ Cherry Studio → 设置 → MCP 服务器 → 添加服务器：
 {
   "mcpServers": {
     "zixinova": {
-      "command": "uvx",
-      "args": ["zixinova-mcp"]
+      "command": "uv",
+      "args": ["--directory", "/path/to/ZixiNova-MCP", "run", "zixinova-mcp"]
     }
   }
 }

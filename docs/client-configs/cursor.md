@@ -10,8 +10,8 @@
 {
   "mcpServers": {
     "zixinova": {
-      "command": "uvx",
-      "args": ["zixinova-mcp"]
+      "command": "uv",
+      "args": ["--directory", "/path/to/ZixiNova-MCP", "run", "zixinova-mcp"]
     }
   }
 }
@@ -37,7 +37,7 @@
 2. Cursor → Settings → Models → OpenAI API Key 区域：
    - Override Base URL：`https://www.zixinova.com/v1`
    - API Key：`<你的 API Key>`
-3. 在模型列表里勾选/填入平台上可用的模型 ID（可用 `https://www.zixinova.com/v1/models` 查询，或用 MCP 的 `list_models` 工具）。
+3. 在模型列表里勾选/填入平台上可用的模型 ID（可用 `https://www.zixinova.com/v1/models` 查询，或用 MCP 的 `zixinova_list_models` 工具）。
 4. Verify 按钮测试连通。
 
 ## 常见问题

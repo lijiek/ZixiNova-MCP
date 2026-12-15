@@ -12,8 +12,8 @@ VS Code：Settings → Extensions → MCP（或命令面板「MCP: Add Server」
 {
   "servers": {
     "zixinova": {
-      "command": "uvx",
-      "args": ["zixinova-mcp"]
+      "command": "uv",
+      "args": ["--directory", "/path/to/ZixiNova-MCP", "run", "zixinova-mcp"]
     }
   }
 }
