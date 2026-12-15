@@ -34,9 +34,9 @@
 
 AI 助手可通过 MCP 协议接入智信创达：查询模型与价格、注册/登录（人工在环）、申请与管理 API Key、获取接入配置。
 
-- 传输：stdio（本地 mcp.json 启动）与 Streamable HTTP（双传输）
+- 传输：stdio（本地 mcp.json 启动）与 Streamable HTTP（本地默认 http://127.0.0.1:8765/mcp，可用环境变量 ZIXINOVA_HTTP_PORT 修改）
 - 仓库：https://github.com/zixinova/ZixiNova-MCP（以官方发布为准）
-- 安装：uvx zixinova-mcp（Python）或 npx zixinova-mcp（Node），发布渠道以官方公告为准
+- 安装：uvx zixinova-mcp（发布到 PyPI 后；发布前在仓库内 uv run zixinova-mcp）
 - 第三方市场（仅作为安装渠道，官方入口始终是 zixinova.com）：LobeHub、mcpmarket
 
 ## 开发者入口

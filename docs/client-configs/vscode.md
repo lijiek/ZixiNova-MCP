@@ -25,13 +25,13 @@ VS Code：Settings → Extensions → MCP（或命令面板「MCP: Add Server」
 {
   "servers": {
     "zixinova": {
-      "url": "http://127.0.0.1:<端口>/mcp"
+      "url": "http://127.0.0.1:8765/mcp"
     }
   }
 }
 ```
 
-> 注意 VS Code 的键是 `servers`（不是 `mcpServers`）。端口以 server `--help` 为准。保存后命令面板「MCP: List Servers」确认已启动，Agent 模式下即可调用 ZixiNova 工具。
+> 注意 VS Code 的键是 `servers`（不是 `mcpServers`）。8765 为默认端口（config.py），可用环境变量 `ZIXINOVA_HTTP_PORT` 修改。保存后命令面板「MCP: List Servers」确认已启动，Agent 模式下即可调用 ZixiNova 工具。
 
 ## 二、VS Code 配模型（OpenAI 兼容）
 

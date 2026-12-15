@@ -38,13 +38,13 @@ Cherry Studio → 设置 → MCP 服务器 → 添加服务器：
 {
   "mcpServers": {
     "zixinova": {
-      "url": "http://127.0.0.1:<端口>/mcp"
+      "url": "http://127.0.0.1:8765/mcp"
     }
   }
 }
 ```
 
-> 端口以 server `--help` 为准。使用 MCP 前需在 Cherry Studio 设置里安装其 MCP 运行环境（uv/bunx，按客户端提示安装）。
+> 8765 为默认端口（config.py），可用环境变量 `ZIXINOVA_HTTP_PORT` 修改。使用 MCP 前需在 Cherry Studio 设置里安装其 MCP 运行环境（uv/bunx，按客户端提示安装）。
 
 ## 常见问题
 

@@ -23,13 +23,13 @@ Hermes Agent 通过 MCP 配置接入 ZixiNova 官方 MCP Server，获得「注�
 {
   "mcpServers": {
     "zixinova": {
-      "url": "http://127.0.0.1:<端口>/mcp"
+      "url": "http://127.0.0.1:8765/mcp"
     }
   }
 }
 ```
 
-> 端口以 server `--help` 为准；远程托管地址上线后以官方公告为准。修改配置后重启 Hermes 会话生效。
+> 8765 为默认端口（config.py），可用环境变量 `ZIXINOVA_HTTP_PORT` 修改；远程托管地址上线后以官方公告为准。修改配置后重启 Hermes 会话生效。
 
 ## 方式三：Agent Skill
 

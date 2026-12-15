@@ -23,13 +23,13 @@
 {
   "mcpServers": {
     "zixinova": {
-      "url": "http://127.0.0.1:<端口>/mcp"
+      "url": "http://127.0.0.1:8765/mcp"
     }
   }
 }
 ```
 
-保存后重启 Cursor；在 Settings → MCP 里应看到 `zixinova` 已启用。端口与启动参数以 server `--help` 为准。
+保存后重启 Cursor；在 Settings → MCP 里应看到 `zixinova` 已启用。8765 为默认端口（config.py），可用环境变量 `ZIXINOVA_HTTP_PORT` 修改。
 
 ## 二、Cursor 配模型（用智信创达的 Key 调模型）
 

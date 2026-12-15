@@ -2,12 +2,12 @@
   "_readme": [
     "WorkBuddy 远程 HTTP（Streamable HTTP）版：适合不想本地装 Python/Node 的用户，或企业统一托管场景。",
     "放进用户级 ~/.workbuddy/mcp.json 或项目级 <项目>/.workbuddy/mcp.json 均可。",
-    "地址以 server --help 输出的实际端口为准；远程托管地址上线后以官方公告为准。",
+    "默认地址 http://127.0.0.1:8765/mcp（config.py 默认值），可用环境变量 ZIXINOVA_HTTP_PORT/ZIXINOVA_HTTP_HOST 修改；远程托管地址上线后以官方公告为准。",
     "如需鉴权，WorkBuddy 企业连接器支持 API Key / OAuth 凭证类型；示例用占位符。"
   ],
   "mcpServers": {
     "zixinova": {
-      "url": "http://127.0.0.1:<端口>/mcp",
+      "url": "http://127.0.0.1:8765/mcp",
       "headers": {
         "Authorization": "Bearer <你的访问令牌，如不需要鉴权可省略此行>"
       }

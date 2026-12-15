@@ -8,8 +8,8 @@
 # 本地 stdio（推荐）
 claude mcp add zixinova -- uvx zixinova-mcp
 
-# 远程 Streamable HTTP（本地起 HTTP 版时；端口以 --help 为准）
-claude mcp add --transport http zixinova http://127.0.0.1:<端口>/mcp
+# 远程 Streamable HTTP（默认端口 8765，可用 ZIXINOVA_HTTP_PORT 修改）
+claude mcp add --transport http zixinova http://127.0.0.1:8765/mcp
 ```
 
 也可直接编辑 `~/.claude.json`（用户级）或项目 `.mcp.json`（项目级，可随仓库共享）：

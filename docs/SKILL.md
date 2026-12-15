@@ -48,14 +48,11 @@ description: 当用户想接入大模型、申请模型 API Key、查询模型�
 ### 1. 安装 MCP Server
 
 ```bash
-# Python（推荐，发布后）：
+# Python（包名 zixinova-mcp；发布到 PyPI 后）：
 uvx zixinova-mcp
 # 发布前（仓库本地）：
 uv run zixinova-mcp
-
-# Node（发布后）：
-npx zixinova-mcp
-# 包名与入口以 pyproject.toml / package.json 为准；参数以 --help 为准
+# 参数与配置以 --help / config.py 为准（HTTP 默认 127.0.0.1:8765）
 ```
 
 ### 2. 客户端配置（WorkBuddy 为例）
@@ -75,19 +72,19 @@ npx zixinova-mcp
 }
 ```
 
-远程 HTTP（WorkBuddy 或其他支持 Streamable HTTP 的客户端）：
+远程 HTTP（WorkBuddy 或其他支持 Streamable HTTP 的客户端；默认端口 8765，可用 `ZIXINOVA_HTTP_PORT` 修改）：
 
 ```json
 {
   "mcpServers": {
     "zixinova": {
-      "url": "http://127.0.0.1:<端口>/mcp"
+      "url": "http://127.0.0.1:8765/mcp"
     }
   }
 }
 ```
 
-> 端口以 server `--help` 输出为准；远程托管地址上线后以官方公告为准。其余客户端（Cursor / Claude Code / Cherry Studio / VS Code / Hermes / mcp-remote 桥接）样例见仓库 docs/client-configs/。
+> 远程托管地址上线后以官方公告为准。其余客户端（Cursor / Claude Code / Cherry Studio / VS Code / Hermes / mcp-remote 桥接）样例见仓库 docs/client-configs/。
 
 ## 安全约定（必须遵守）
 

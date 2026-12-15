@@ -12,8 +12,8 @@
 | 分类 | AI / 开发者工具 / 模型服务 |
 | 官网 | https://zixinova.com/ |
 | 仓库 | https://github.com/zixinova/ZixiNova-MCP（以官方发布为准） |
-| 版本 | v0.1.0（以仓库发布 tag 为准） |
-| 许可 | 以 pyproject.toml / package.json 声明为准 |
+| 版本 | v0.1.0（pyproject.toml 当前值，以发布 tag 为准） |
+| 许可 | MIT（pyproject.toml） |
 | 联系 | info@zixinova.com |
 | 图标 | 【截图/素材占位：品牌 logo，待 Owner 提供官方 logo 文件（站点现用 /brand/zixinova-symbol.svg）】 |
 
@@ -21,7 +21,7 @@
 
 把下面的内容放进支持 MCP 的 AI 助手对话即可完成安装引导：
 
-「请帮我把智信创达（ZixiNova）官方 MCP Server 添加到你的 MCP 配置：本地 stdio 方式，command 为 `uvx`，args 为 `["zixinova-mcp"]`；如果你支持远程 HTTP，也可以使用 `http://127.0.0.1:<端口>/mcp`（端口以 server --help 为准）。添加后列出 ZixiNova 的工具给我看。」
+「请帮我把智信创达（ZixiNova）官方 MCP Server 添加到你的 MCP 配置：本地 stdio 方式，command 为 `uvx`，args 为 `["zixinova-mcp"]`；如果你支持远程 HTTP，也可以使用 `http://127.0.0.1:8765/mcp`（默认端口 8765，可用环境变量 ZIXINOVA_HTTP_PORT 修改）。添加后列出 ZixiNova 的工具给我看。」
 
 完整配置样例见仓库 docs/client-configs/（WorkBuddy / Cursor / Claude Code / Cherry Studio / VS Code）。
 

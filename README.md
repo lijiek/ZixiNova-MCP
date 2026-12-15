@@ -9,7 +9,7 @@
 - API 文档：<https://www.zixinova.com/docs>
 - 联系我们：info@zixinova.com
 
-> 本 README 描述「应然」行为与接入方式。工具名、命令行参数、默认端口以 `tools/list` 与 `--help` 的实际输出为准（核心实现由并行分支提供，合入后本文会按真实代码校准一次；下文凡未最终确定处均标注「以 --help / tools/list 为准」）。
+> 本 README 已与实现分支（pyproject.toml / config.py）核对包名、依赖、许可证与 HTTP 默认端口。工具名以 `tools/list` 实际返回为准（工具定义尚未合入，下表为设计基线）；命令行参数以 `--help` 为准。
 
 ## 能力清单
 
@@ -26,37 +26,46 @@
 
 ## 安装与启动
 
-依赖：`uv`（Python 侧，推荐）或 `npx`/Node ≥ 18（以 `pyproject.toml`/`package.json` 实际声明为准）。未安装时先装 [uv](https://docs.astral.sh/uv/) 或 Node.js。
+依赖（与 `pyproject.toml` 一致）：Python ≥ 3.11、`mcp>=1.2.0`、`httpx>=0.27`；用 [uv](https://docs.astral.sh/uv/) 管理运行最简单。仅支持 stdio 且想走 Node 生态的客户端可用 `npx mcp-remote` 桥接（见客户端接入表）。
 
 ### 方式一：uvx（Python 包，发布后可用）
 
 ```bash
-# 包发布到 PyPI 后：
-uvx zixinova-mcp            # 包名以 pyproject.toml [project.name] 为准
+# 包名 zixinova-mcp（pyproject.toml [project.name]），入口 zixinova-mcp（[project.scripts]）
+# 发布到 PyPI 后：
+uvx zixinova-mcp
 # 发布前（仓库本地运行）：
-uv run zixinova-mcp         # 入口名以 pyproject.toml [project.scripts] 为准
+uv run zixinova-mcp
 ```
 
-### 方式二：npx（Node 包，发布后可用）
+### 方式二：npx（仅支持 stdio 的客户端，桥接远程 HTTP）
+
+MCP server 本体是 Python 包（npm 上无同名包，请勿使用未发布的 `npx zixinova-mcp`）；只有 stdio 的客户端用 `mcp-remote` 桥接 HTTP 端点：
 
 ```bash
-# 包发布到 npm 后：
-npx zixinova-mcp            # 包名以 package.json name 为准
+npx mcp-remote http://127.0.0.1:8765/mcp
 ```
+
+完整说明见 [docs/client-configs/mcp-remote-remote-bridge.md](docs/client-configs/mcp-remote-remote-bridge.md)。
 
 ### 本地 stdio 启动
 
 stdio 是默认传输，客户端通过 `mcp.json` 拉起，无需手动运行：
 
 ```bash
-zixinova-mcp --help         # 查看实际参数：传输方式、端口、日志等，以 --help 为准
+zixinova-mcp --help         # 查看实际参数：传输方式、环境变量、日志等，以 --help 为准
 ```
 
 ### HTTP 启动（Streamable HTTP）
 
+配置采用环境变量（以实现与 `--help` 为准）：
+
 ```bash
-zixinova-mcp --transport http --port <端口>   # 默认端口与参数名以 --help 为准，未确定前不猜测
+# 默认监听 127.0.0.1:8765（config.py：DEFAULT_HTTP_HOST/DEFAULT_HTTP_PORT）
+ZIXINOVA_HTTP_HOST=127.0.0.1 ZIXINOVA_HTTP_PORT=8765 uv run zixinova-mcp
 ```
+
+凭据存储目录：`~/.zixinova-mcp`；API base 默认 `https://www.zixinova.com`。
 
 远程托管（与 zixinova.com 同域 `/mcp`）需 Owner 批准后由 DevOps 执行，当前 MVP 以 stdio + 本地/自托管 HTTP 为主。
 
@@ -119,10 +128,10 @@ Anthropic 兼容:
 | 现象 | 处理 |
 |---|---|
 | 客户端里看不到 ZixiNova 工具 | 检查 `mcp.json` 是否为合法 JSON、路径是否正确；重启客户端；运行 `zixinova-mcp --help` 确认命令可执行 |
-| `initialize`/`tools/list` 失败 | 确认 Python ≥ 3.10（以 pyproject 为准）或 Node ≥ 18；查看 MCP server 日志（客户端设置里的 MCP 日志面板） |
+| `initialize`/`tools/list` 失败 | 确认 Python ≥ 3.11、`uv sync` 已执行；查看 MCP server 日志（客户端设置里的 MCP 日志面板） |
 | 注册收不到验证码 | 去邮箱垃圾箱查找；确认邮箱拼写；仍失败联系 info@zixinova.com（工作日 9:30–18:00） |
 | 调用上游 API 返回 401 | Key 无效或被吊销，重新 `create_api_key`；确认用的是 `https://www.zixinova.com/v1` |
-| 调用超时 | 单次工具调用默认 ≤30s（以 --help 为准）；检查网络与代理，重试一次 |
+| 调用超时 | 上游请求超时默认值见 config.py（request_timeout）；检查网络与代理，重试一次 |
 | Keychain 不可用 | 降级为 0600 加密文件存储，注意本机文件安全（详见 docs/SECURITY*.md） |
 
 ## 文档地图
@@ -137,5 +146,5 @@ Anthropic 兼容:
 
 ## 许可与联系
 
-- 许可证以 `pyproject.toml`/`package.json` 声明为准（合入后校准）。
+- 许可证：MIT（`pyproject.toml`）。
 - 联系：info@zixinova.com（工作日 9:30–18:00）

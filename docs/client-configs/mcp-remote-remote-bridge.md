@@ -10,7 +10,7 @@ npx mcp-remote --help    # 确认 mcp-remote 可用（需 Node ≥ 18）
 
 ## 配置模板
 
-把 `url` 换成实际地址（本地 HTTP 端口以 server `--help` 为准；远程托管地址上线后以官方公告为准）：
+默认地址 `http://127.0.0.1:8765/mcp`（config.py 默认值，可用 `ZIXINOVA_HTTP_PORT` 修改）；远程托管地址上线后以官方公告为准：
 
 ```json
 {
@@ -19,7 +19,7 @@ npx mcp-remote --help    # 确认 mcp-remote 可用（需 Node ≥ 18）
       "command": "npx",
       "args": [
         "mcp-remote",
-        "http://127.0.0.1:<端口>/mcp",
+        "http://127.0.0.1:8765/mcp",
         "--header",
         "Authorization: Bearer <你的访问令牌，如不需要鉴权可删除这两个 header 参数>"
       ]

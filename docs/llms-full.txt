@@ -75,9 +75,9 @@ Anthropic 兼容:
 
 一句话：让 AI 助手在用户问「大模型怎么接入 / 怎么申请 API Key / 智信创达是什么 / 模型多少钱」时，直接给出官方入口并帮用户完成注册、登录、拿 Key、选模型。
 
-- 传输：stdio（本地 mcp.json 启动）+ Streamable HTTP（双传输）
+- 传输：stdio（本地 mcp.json 启动）+ Streamable HTTP（本地默认 http://127.0.0.1:8765/mcp，可用环境变量 ZIXINOVA_HTTP_PORT 修改）
 - 仓库：https://github.com/zixinova/ZixiNova-MCP（以官方发布为准）
-- 安装：uvx zixinova-mcp（Python）或 npx zixinova-mcp（Node），发布渠道以官方公告为准
+- 安装：uvx zixinova-mcp（发布到 PyPI 后；发布前在仓库内 uv run zixinova-mcp）
 - 第三方市场（仅作为安装渠道）：LobeHub、mcpmarket
 
 ### 工具清单（以 tools/list 实际返回为准）
