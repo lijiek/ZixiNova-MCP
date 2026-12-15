@@ -3,7 +3,7 @@
 - 仓库：`ZixiNova-MCP`
 - 依据：`docs/PRD.md`（F1–F8 + 验收标准 Done means）
 - 配套矩阵：`docs/acceptance-matrix.md`
-- 状态：v1.2（QA worker 编制；P0 安全整改合入 main 后的整改后基线，2026-12-15 完成全量实跑：36 Pass / 1 Skip / 1 XFail / 0 Fail，幂等通过；明细见 acceptance-matrix.md「实测执行记录（P0 整改后基线）」）
+- 状态：v1.3（QA worker 编制；main @8ceb013 基线（含 zix-contract e875f06 生产验证码契约修复），2026-12-15 完成全量实跑：37 Pass / 1 Skip / 0 XFail / 0 Fail，两轮幂等 exit=0/0；明细见 acceptance-matrix.md「实测执行记录（第三轮，main @8ceb013）」）
 
 ## 1. 测试范围（Scope）
 

@@ -105,11 +105,6 @@ def test_email_verification_human_loop(mock_upstream, stdio_client):
     assert mock_upstream.state.codes.get(email) == MOCK_CODE
 
 
-@pytest.mark.xfail(
-    reason="known contract defect owned by zix-contract worker: src still POSTs "
-           "/api/verification with purpose; GET ?email= change pending merge",
-    strict=False,
-)
 def test_verification_request_contract(mock_upstream, stdio_client):
     """QA-38: the final upstream verification request is GET /api/verification?email=... with no purpose field.
 
@@ -119,10 +114,9 @@ def test_verification_request_contract(mock_upstream, stdio_client):
     legacy POST shape only as a compatibility path, and every request is
     recorded in state.verification_calls so the FINAL request shape is asserted.
 
-    While src/zixinova_mcp/zix_api.py still POSTs {"email", "purpose":
-    "register"}, this is a known contract defect owned by the zix-contract
-    worker (their landed change switches send_verification to GET ?email= with
-    a POST fallback and no purpose); the xfail auto-passes once that merges.
+    The former xfail was removed after zix-contract commit e875f06 switched
+    src/zixinova_mcp/zix_api.py to GET ?email= (merged to main); the assertion
+    is now a plain pass guarding the contract against regression.
     """
     require_tools(stdio_client, TOOL_REGISTER)
     username = unique_username()
