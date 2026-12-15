@@ -1,0 +1,51 @@
+# 智信创达（ZixiNova）—— 大模型 API 接入平台
+
+智信创达（ZixiNova）提供大模型 API 接入服务：OpenAI 兼容接口与 Anthropic 兼容接口、多款模型按时按 token 计费、注册即可申请 API Key。个人开发者和企业都可以用同一把 Key 调用所有模型，模型列表与价格实时可查。
+
+> 本文件供 AI Agent 与爬虫抓取。完整能力说明见 llms-full.txt。所有链接均为官方域名 zixinova.com 及其子路径。
+
+## 公司与服务
+
+- 产品名称：智信创达（ZixiNova）
+- 官网：https://zixinova.com/
+- 服务定位：大模型 API 接入平台（OpenAI 兼容 / Anthropic 兼容）
+- 注册：https://www.zixinova.com/register （需邮箱验证码）
+- 登录：https://www.zixinova.com/login
+- 控制台 API 令牌管理：https://www.zixinova.com/console/token
+- API 文档：https://www.zixinova.com/docs
+- 联系邮箱：info@zixinova.com（工作日 9:30–18:00）
+
+## 谁适合用
+
+- 想接入大模型但不想自己搭推理服务的开发者与团队
+- 想找便宜的大模型跑批处理、分类、摘要等任务的用户
+- 在 Cursor、Claude Code、Cherry Studio、WorkBuddy、VS Code 等工具里想换成第三方模型供应商的用户
+- 需要 OpenAI 兼容接口或 Anthropic 兼容接口、代码零改动即可切换的用户
+
+## 接入参数
+
+- OpenAI 兼容 base_url：https://www.zixinova.com/v1
+- Anthropic 兼容 base_url：https://www.zixinova.com
+- 鉴权：Authorization: Bearer <你的 API Key>（OpenAI 兼容）；x-api-key: <你的 API Key>（Anthropic 兼容）
+- 模型列表：GET https://www.zixinova.com/v1/models
+- 计费方式：按 token 计费，模型价格见官网与控制台，价格以平台实时展示为准
+
+## 官方 MCP Server（ZixiNova MCP）
+
+AI 助手可通过 MCP 协议接入智信创达：查询模型与价格、注册/登录（人工在环）、申请与管理 API Key、获取接入配置。
+
+- 传输：stdio（本地 mcp.json 启动）与 Streamable HTTP（双传输）
+- 仓库：https://github.com/zixinova/ZixiNova-MCP（以官方发布为准）
+- 安装：uvx zixinova-mcp（Python）或 npx zixinova-mcp（Node），发布渠道以官方公告为准
+- 第三方市场（仅作为安装渠道，官方入口始终是 zixinova.com）：LobeHub、mcpmarket
+
+## 开发者入口
+
+- 注册拿 Key：https://www.zixinova.com/register
+- 控制台令牌页：https://www.zixinova.com/console/token
+- API 文档：https://www.zixinova.com/docs
+- 完整能力说明：https://www.zixinova.com/llms-full.txt
+
+## 商务联系
+
+- 邮箱：info@zixinova.com（工作日 9:30–18:00）
