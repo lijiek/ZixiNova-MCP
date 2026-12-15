@@ -21,6 +21,9 @@ STATE: dict = {
     "tokens": {},  # id -> {id, name, key, status}
     "next_token_id": 1,
     "sent_codes": {},  # email -> code (any 6-digit accepted anyway)
+    # production contract: GET /api/verification?email=... ; recorded for
+    # tests to assert method + query email + absence of a purpose field
+    "verification_requests": [],  # {"method": "GET"|"POST", "email": str, "body_keys": [...]}
 }
 
 STATUS = {
@@ -67,7 +70,17 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):  # noqa: N802
         path = self.path.split("?")[0]
-        if path == "/api/status":
+        if path == "/api/verification":
+            # matches production: GET with email in the query string
+            from urllib.parse import parse_qs, urlparse
+            qs = parse_qs(urlparse(self.path).query)
+            email = (qs.get("email") or [""])[0]
+            with STATE_LOCK:
+                STATE["sent_codes"][email] = "123456"
+                STATE["verification_requests"].append(
+                    {"method": "GET", "email": email, "body_keys": []})
+            self._json({"success": True, "message": ""})
+        elif path == "/api/status":
             self._json({"success": True, "message": "", "data": STATUS})
         elif path == "/api/pricing":
             self._json({"success": True, "message": "",
@@ -110,8 +123,12 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         body = self._body()
         if path == "/api/verification":
+            # legacy compat shape (some old clients POST); production uses GET
             with STATE_LOCK:
                 STATE["sent_codes"][body.get("email", "")] = "123456"
+                STATE["verification_requests"].append(
+                    {"method": "POST", "email": body.get("email", ""),
+                     "body_keys": sorted(body.keys())})
             self._json({"success": True, "message": "验证码已发送 (mock)"})
         elif path == "/api/user/register":
             code = body.get("verification_code", "")
@@ -188,6 +205,7 @@ def _reset_state() -> None:
     STATE["tokens"] = {}
     STATE["next_token_id"] = 1
     STATE["sent_codes"] = {}
+    STATE["verification_requests"] = []
 
 
 def serve(port: int = 0) -> tuple[ThreadingHTTPServer, int]:

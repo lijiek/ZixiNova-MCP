@@ -216,3 +216,75 @@ exit=2
 $ grep -RInE "sk-[A-Za-z0-9_-]{16,}|eyJ[A-Za-z0-9_-]{20,}" src/ tests/ docs/SECURITY-REMEDIATION.md docs/verification.md
 # 仅 docs/audit-logging.md（他人维护）含占位符示例，src/tests/ 无命中 → clean
 ```
+
+---
+
+# 生产契约修正复验（验证码 GET 契约等，分支 `Orca/zix-contract`，2026-12-15）
+
+## 15. 生产只读/无副作用探测（真实执行，curl 摘要如实记录）
+
+背景：MCP 原实现按 new-api 旧惯例用 `POST /api/verification`，但生产平台（TokenNexus）
+实际注册的是 `GET /api/verification`（`router/api-router.go:48`，controller 读
+`c.Query("email")`，purpose 为服务端固定常量 `"v"`）→ 生产注册发码必 404。本节为
+owner 在生产站实测结论的本机复验；探测全部只读/无副作用（验证码发往一次性无效域名
+`probe-invalid@example.invalid`，不可能产生真实邮件；登录用不存在的用户名 + 假密码，
+不创建任何账号）。
+
+```
+$ curl -sS -o /tmp/zx_pricing.json -w "HTTP %{http_code}\n" https://www.zixinova.com/api/pricing
+HTTP 200            # {"auto_groups":["default"],"data":[{"model_name":"seedance2.5",...}]}
+
+$ curl -sS -o /tmp/zx_status.json -w "HTTP %{http_code}\n" https://www.zixinova.com/api/status
+HTTP 200            # {"data":{...}}（x-new-api-version: v1.0.6）
+
+$ curl -sS -w "\nHTTP %{http_code}\n" "https://www.zixinova.com/api/verification?email=probe-invalid%40example.invalid"
+{"message":"","success":true}
+HTTP 200            # GET + query email 即为生产契约
+
+$ curl -sS -X POST -H "Content-Type: application/json" \
+    -d '{"email":"probe-invalid@example.invalid"}' -w "\nHTTP %{http_code}\n" \
+    https://www.zixinova.com/api/verification
+{"error":{"message":"Invalid URL (POST /api/verification)","type":"invalid_request_error",...}}
+HTTP 404            # 旧 POST 契约在生产必失败（本缺陷修正的依据）
+
+$ curl -sS -X POST -H "Content-Type: application/json" \
+    -d '{"username":"zx_probe_nonexistent_user_xyz","password":"Wrong-Pw-Probe-2026!"}' \
+    -w "\nHTTP %{http_code}\n" https://www.zixinova.com/api/user/login
+{"message":"Username or password is incorrect, or user has been banned",
+ "message_key":"Username or password is incorrect, or user has been banned","success":false}
+HTTP 200            # 统一失败文案，不区分「用户不存在/密码错误」→ 与 MCP B-2 统一文案语义一致
+```
+
+## 16. 修正点（src 侧）与新增测试
+
+- `src/zixinova_mcp/zix_api.py` — `send_verification` 改为
+  `GET /api/verification?email=<urlencoded>`（不传 purpose）；GET 失败时回退一次 POST
+  （仅 `{"email":...}`，兼容 `tests/qa/mock_upstream.py` 的旧 POST-only 形态；两法皆败时
+  抛原始 GET 错误）。B-1 约束不受影响：email 仍只经本地回环页面，不作为工具参数。
+- `src/zixinova_mcp/server.py` — 注册工具描述与回环页面字段提示平台强校验上限：
+  username ≤ 20、email ≤ 50、密码 8-128、验证码 10 分钟内有效
+  （`model/user.go` + `common.VerificationValidMinutes = 10`）。
+- `scripts/mock_upstream.py` — mock 实现 `GET /api/verification`（query email）并记录
+  `STATE["verification_requests"]`（method/email/body_keys），供测试断言。
+- `tests/integration/test_flows.py`、`tests/unit/test_zix_api.py` — 改用唯一模块名加载
+  `scripts/mock_upstream.py`（`zix_scripts_mock_upstream`），消除与 `tests/qa/mock_upstream.py`
+  的 `sys.modules` 同名冲突（此前 `uv run pytest -q` 在 tests/qa 收集期直接 ImportError，
+  见下）。
+- 新增单测（tests/unit/test_zix_api.py）：
+  - `test_send_verification_get_contract` — mock 断言收到 **GET** + query email、
+    请求体为空（无 purpose），且验证码确实记入 mock 上游；
+  - `test_send_verification_falls_back_to_post_when_get_unavailable` — GET 404 时回退
+    POST，且 POST body 恰为 `{"email": ...}`、无 purpose；
+  - `test_send_verification_surfaces_get_error_when_both_methods_fail` — 双失败时抛
+    原始 GET 错误。
+
+## 17. 全量测试（修正后）
+
+```
+$ uv run pytest tests/unit tests/contract tests/integration -q
+54 passed in 44.23s        # 51 基线 + 3 新增 GET 契约测试，0 失败
+```
+
+`uv run pytest -q` 的 tests/qa 全量（40+ 分钟）由 QA worker（ctx_ac4287ac723d）负责对齐
+与复跑，本节不重复执行；QA mock 暂为 POST-only，由 src 侧 GET→POST 兼容回退覆盖，
+QA 验收套件另有专用一键入口 `bash tests/qa/run_acceptance.sh`（自带 junitxml 与幂等双跑）。

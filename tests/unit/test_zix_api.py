@@ -1,13 +1,28 @@
 """Unit tests for the ZixiNova upstream client, against the in-process mock."""
 
-import sys
+import importlib.util
 from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
-from mock_upstream import serve  # noqa: E402
+def _load_scripts_mock():
+    """Load scripts/mock_upstream.py under a UNIQUE module name.
+
+    tests/qa/mock_upstream.py is a different module that must own the name
+    "mock_upstream" in sys.modules (its conftest imports it by that name);
+    importing the scripts copy by the same name breaks the QA collection.
+    """
+    path = Path(__file__).resolve().parents[2] / "scripts" / "mock_upstream.py"
+    spec = importlib.util.spec_from_file_location("zix_scripts_mock_upstream", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+mock_upstream = _load_scripts_mock()  # noqa: E402
+serve = mock_upstream.serve
 
 from zixinova_mcp import config  # noqa: E402
 from zixinova_mcp.redact import SafeToolError  # noqa: E402
@@ -76,6 +91,81 @@ def test_register_requires_code(mock_base):
     c2 = ZixiNovaClient(base_url=mock_base)
     c2.login("newuser", "pw123456")
     assert c2.has_token()
+
+
+def test_send_verification_get_contract(mock_base):
+    """Production contract (verified 2026-12-15): GET /api/verification with
+    the email in the query string and NO request body / purpose field."""
+    c = ZixiNovaClient(base_url=mock_base)
+    c.send_verification("probe@example.invalid")
+    reqs = mock_upstream.STATE["verification_requests"]
+    assert reqs, "no verification request reached the mock upstream"
+    assert reqs[-1]["method"] == "GET"
+    assert reqs[-1]["email"] == "probe@example.invalid"
+    assert reqs[-1]["body_keys"] == []  # GET carries no body at all
+    with mock_upstream.STATE_LOCK:
+        assert mock_upstream.STATE["sent_codes"]["probe@example.invalid"] == "123456"
+
+
+def test_send_verification_falls_back_to_post_when_get_unavailable(monkeypatch):
+    """Compat path: an upstream that only implements the legacy POST shape
+    still works; the POST body must never carry a purpose field."""
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    import json as _json
+    import threading
+
+    seen = {}
+
+    class PostOnlyHandler(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):  # noqa: N802
+            if self.path.split("?")[0] == "/api/verification":
+                body = _json.dumps(
+                    {"success": False, "message": "not found"}).encode()
+                self.send_response(404)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            else:
+                self.send_response(404)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+        def do_POST(self):  # noqa: N802
+            length = int(self.headers.get("Content-Length", "0"))
+            seen["body"] = _json.loads(self.rfile.read(length)) if length else {}
+            body = _json.dumps({"success": True, "message": "sent"}).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    server = ThreadingHTTPServer((("127.0.0.1"), 0), PostOnlyHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setenv(config.ENV_ALLOW_LOCAL_BASE, "1")
+    try:
+        c = ZixiNovaClient(
+            base_url=f"http://127.0.0.1:{server.server_address[1]}")
+        c.send_verification("probe@example.invalid")
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert seen["body"] == {"email": "probe@example.invalid"}
+    assert "purpose" not in seen["body"]
+
+
+def test_send_verification_surfaces_get_error_when_both_methods_fail(monkeypatch):
+    """If GET and POST both fail, the primary (GET) error is raised."""
+    c = ZixiNovaClient(base_url="https://www.zixinova.com")
+
+    def fake_request(self, method, path, *, json_body=None):
+        raise SafeToolError(f"upstream down via {method} request")
+
+    monkeypatch.setattr(ZixiNovaClient, "_request", fake_request, raising=False)
+    with pytest.raises(SafeToolError, match="via GET"):
+        c.send_verification("probe@example.invalid")
 
 
 def test_token_lifecycle(mock_base):
