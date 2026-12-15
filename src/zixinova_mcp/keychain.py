@@ -18,6 +18,7 @@ import subprocess
 from pathlib import Path
 
 from . import config
+from .redact import redact_text
 
 
 class CredentialStore:
@@ -59,7 +60,11 @@ class CredentialStore:
             ["security", *args], capture_output=True, text=True, timeout=10
         )
         if proc.returncode != 0:
-            raise RuntimeError(f"security CLI failed ({proc.returncode}): {proc.stderr.strip()}")
+            # B-5: scrub stderr before it can surface in any exception text;
+            # command args (which may contain secrets) are never included.
+            raise RuntimeError(redact_text(
+                f"security CLI failed ({proc.returncode}): {proc.stderr.strip()}"
+            ))
         return proc.stdout
 
     @property

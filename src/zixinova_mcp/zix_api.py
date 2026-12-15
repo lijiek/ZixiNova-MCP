@@ -20,6 +20,7 @@ in server.py before reaching the model.
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
 import httpx
@@ -27,10 +28,20 @@ import httpx
 from . import config
 from .redact import SafeToolError
 
+# B-2 (R8, anti account-enumeration): one unified message for every login
+# failure, regardless of what the upstream returns ("user not found" vs
+# "wrong password" vs "account disabled" must be indistinguishable).
+UNIFIED_LOGIN_ERROR = (
+    "登录失败：用户名或密码不正确，或账号被禁用 / username or password is "
+    "incorrect, or the account is disabled"
+)
+
 
 class ZixiNovaClient:
     def __init__(self, base_url: str | None = None, timeout: float | None = None):
-        self.base_url = (base_url or config.api_base()).rstrip("/")
+        raw = base_url if base_url is not None else os.environ.get(
+            config.ENV_API_BASE, config.DEFAULT_API_BASE)
+        self.base_url = config.validate_base_url(raw)  # B-4 allowlist (raises)
         self.timeout = timeout if timeout is not None else config.request_timeout()
         self._access_token: str | None = None
 
@@ -47,12 +58,19 @@ class ZixiNovaClient:
             resp = httpx.request(
                 method, url, json=json_body, headers=self._headers(),
                 timeout=self.timeout,
+                follow_redirects=False,  # B-4: never follow redirects
             )
         except httpx.HTTPError as exc:
             raise SafeToolError(
                 f"无法连接 ZixiNova 平台 ({self.base_url})，请检查网络后重试。"
                 f"upstream request failed: {type(exc).__name__}"
             ) from None
+        if 300 <= resp.status_code < 400:
+            # B-4: a redirect is a hijack attempt (allowlist bypass) — refuse.
+            raise SafeToolError(
+                "ZixiNova 平台返回了重定向，已按安全策略拒绝 / upstream redirect "
+                "rejected by allowlist policy."
+            )
         if resp.status_code >= 500:
             raise SafeToolError(
                 f"ZixiNova 平台暂时不可用 (HTTP {resp.status_code})，请稍后重试。"
@@ -106,10 +124,18 @@ class ZixiNovaClient:
         self._unwrap(self._request("POST", "/api/user/register", json_body=body), "注册")
 
     def login(self, username: str, password: str) -> dict[str, Any]:
-        data = self._unwrap(self._request(
+        """Login; every failure raises the same unified message (B-2 / R8).
+
+        The upstream message (which may distinguish "user not found" /
+        "wrong password" / "banned") is never passed through.
+        """
+        payload = self._request(
             "POST", "/api/user/login",
             json_body={"username": username, "password": password},
-        ), "登录")
+        )
+        if isinstance(payload, dict) and payload.get("success") is False:
+            raise SafeToolError(UNIFIED_LOGIN_ERROR, error_code="INVALID_CREDENTIALS")
+        data = self._unwrap(payload, "登录")
         if isinstance(data, dict) and (data.get("access_token") or data.get("token")):
             self.set_access_token(data.get("access_token") or data.get("token"))
         return data if isinstance(data, dict) else {}

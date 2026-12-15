@@ -1,7 +1,7 @@
 # docs/verification.md — ZixiNova MCP 核心实现验证记录 (zix-core)
 
 - 日期：2026-12-15
-- 分支：`Orca/zix-core`（worktree `/Users/jienl/orca/workspaces/ZixiNova-MCP/zix-core`）
+- 分支：`Orca/zix-core`（worktree `/Users/jienl/orca/workspaces/ZixiNova-MCP/zix-core`）；P0 安全整改复验见 §9-§13（分支 `Orca/zix-p0`）
 - Python：3.11（`.python-version`），MCP SDK：`mcp==2.3.0`（官方 Python SDK，`MCPServer`）
 - 所有验证命令均真实执行，输出摘要如实记录。
 
@@ -117,3 +117,102 @@ mock zixinova upstream on http://127.0.0.1:9800  (set ZIXINOVA_API_BASE=http://1
 
 - 生产上游 `https://www.zixinova.com` 的真实注册/登录未在本验证中执行（需真实邮箱与人工验证码，且不使用真实凭据是本仓库硬约束）；生产口径以 `GET /api/status` 已核实事实（PRD §7）+ mock 为准。如需人工真机验收，见 `docs/OPEN-QUESTIONS.md`。
 - `GET /api/user/exists` 并非 new-api 公开契约，`zixinova_account_status` 对「是否已注册」的探测在不可用时诚实返回 `unknown`（已记入 OPEN-QUESTIONS）。
+
+---
+
+# P0 安全整改复验（B-1..B-5，分支 `Orca/zix-p0`，2026-12-15）
+
+以下全部命令在 `Orca/zix-p0` worktree 真实执行；逐项修复说明与残余风险见 `docs/SECURITY-REMEDIATION.md`。
+
+## 9. 自动化测试（整改后 51 通过 / 0 失败，原 28 项无回归）
+
+```
+$ uv run pytest -q
+...................................................                  [100%]
+51 passed in 44.86s
+```
+
+新增覆盖：回环安全 9 项（token/一次性/Host/Origin/TTL/零回显/send-code）、allowlist + 重定向 5 项、登录错误统一 3 项（client 层逐字节一致 + 工具层）、审计 6 项（白名单/关闭开关/actor_hash/零凭据字段/scrub_hit）、keychain stderr 脱敏 1 项、契约 2 项（register schema 白名单 + forbidden 含 email）。
+
+## 10. stdio / Streamable HTTP 复验（整改后）
+
+```
+$ uv run python scripts/verify_stdio.py
+{"protocol_version": "2025-11-25", "server_name": "zixinova-mcp", "tool_count": 9,
+ "tool_names": ["zixinova_open_official", ...9 个], "open_official_is_error": false,
+ "guide_has_mcp_json": true}
+
+$ ZIXINOVA_HTTP_PORT=8765 uv run zixinova-mcp --http &  # 后台
+$ uv run python scripts/verify_http.py 8765
+{"url": "http://127.0.0.1:8765/mcp", "protocol_version": "2025-11-25",
+ "server_name": "zixinova-mcp", "tool_count": 9, "open_official_is_error": false,
+ "excerpt": "{\"status\":\"ok\",\"official_domain\":\"zixinova.com\",...}"}
+```
+
+## 11. 回环页面四件套复验（B-1）
+
+```
+$ uv run python scripts/verify_loopback.py
+{"collect_page_status": 200, "collect_page_is_form": true, "collect_post_status": 200,
+ "collect_received_password": true, "collect_received_code": true,
+ "display_page_status": 200, "display_page_shows_once_notice": true, "display_delivered": true}
+```
+
+URL 现为 `http://127.0.0.1:<ephemeral>/<43 字符 token>`；重放/错 token/伪造 Host/Origin/TTL 过期的 404/403/410 语义由 `tests/unit/test_loopback.py` 9 项断言。
+
+## 12. Mock 上游全闭环实测（B-3/B-5，真实回环页面，非测试桩）
+
+```
+$ ZIXINOVA_ALLOW_INSECURE_LOCAL_BASE=1 ZIXINOVA_CRED_BACKEND=file \
+  ZIXINOVA_CREDS_DIR=/tmp/zix-e2e-creds ZIXINOVA_AUDIT_LOG=/tmp/zix-e2e-creds/audit.log \
+  uv run python <e2e 驱动脚本>   # mock_upstream + 真实 loopback HTTP 驱动
+register:    {"status":"ok","registered":true,"username":"e2e-user",...}   # 结果无 email/密码/验证码
+login:       {"status":"ok","logged_in":true,"logged_in_as":"e2e-user",...}
+create_key:  {"status":"ok","id":1,"name":"e2e-key","api_key_masked":"sk-moc...4579 (masked)",
+              "full_key_delivery":"已在本地回环页面展示，请确认已复制保存..."}
+list_keys:   {"count":1,"keys":[{"id":1,"name":"e2e-key","api_key_masked":"sk-moc...4579 (masked)"}]}
+revoke:      {"status":"ok","revoked":true,"id":1}
+list_after:  {"count":0,"keys":[]}
+```
+
+回环页面实测：注册页含 email/password/verification_code 三字段于同一页，「发送验证码」经 token 保护的 `/send-code` 本机端点触发上游发信；Key 展示页首次 GET 200 含明文、重放 410 无明文。
+
+泄密自检（假凭据 `E2e-Pass-2026!`）：
+
+```
+$ grep -c "E2e-Pass-2026!" /tmp/zix-e2e-creds/audit.log        # 0
+$ grep -c "E2e-Pass-2026!" /tmp/zix-e2e-creds/credentials.json # 0（file 后端仅存 access_token）
+$ grep -cE '"password"|"verification_code"|"api_key"|"access_token"|"email"' \
+    /tmp/zix-e2e-creds/audit.log                                # 0 hits（20 行 JSONL 全为白名单字段）
+```
+
+审计日志真实样例（登录失败，统一错误码，无明文用户名）：
+
+```
+{"ts": "2026-12-15T10:46:52.299Z", "event": "login_failed", "tool": "login",
+ "session_id": "21bda66b-...", "actor_hash": "7f8d9d2a4926a562",
+ "outcome": "client_error", "error_code": "INVALID_CREDENTIALS", ...}
+```
+
+## 13. base_url allowlist 启动拒绝实测（B-4）
+
+```
+$ ZIXINOVA_API_BASE=https://evil.example.com uv run zixinova-mcp
+上游地址不被允许 / upstream base URL not allowlisted: 'https://evil.example.com'.
+仅允许 https://zixinova.com (及 www.)；本地 mock 需 ZIXINOVA_ALLOW_INSECURE_LOCAL_BASE=1
+且目标为 127.0.0.1/localhost/::1。
+exit=2
+
+$ ZIXINOVA_API_BASE=http://127.0.0.1:9800 uv run zixinova-mcp   # 未设 opt-in flag
+上游地址不被允许 / upstream base URL not allowlisted: 'http://127.0.0.1:9800'. ...
+exit=2
+```
+
+302 重定向拒绝：`tests/unit/test_zix_api.py::test_redirects_are_not_followed`（302 → `SafeToolError(重定向…)`, `follow_redirects=False`）。
+
+## 14. 高熵串 grep 自检
+
+```
+$ grep -RInE "sk-[A-Za-z0-9_-]{16,}|eyJ[A-Za-z0-9_-]{20,}" src/ tests/ docs/SECURITY-REMEDIATION.md docs/verification.md
+# 仅 docs/audit-logging.md（他人维护）含占位符示例，src/tests/ 无命中 → clean
+```
