@@ -24,7 +24,7 @@
 
 支持 MCP 的 AI 助手里直接说：
 
-「把智信创达官方 MCP 加进你的 mcpServers 配置：stdio 方式 command=`uvx`、args=`["zixinova-mcp"]`；或 HTTP 方式 url=`http://127.0.0.1:8765/mcp`（默认端口 8765，可用环境变量 ZIXINOVA_HTTP_PORT 修改）。加好后调用工具列出智信创达的模型和价格。」
+「把智信创达官方 MCP 加进你的 mcpServers 配置：stdio 方式 command=`uv`、args=`["--directory", "/path/to/ZixiNova-MCP", "run", "zixinova-mcp"]`（包发布 PyPI 后可用 `uvx zixinova-mcp`）；或 HTTP 方式 url=`http://127.0.0.1:8765/mcp`（默认端口 8765，可用环境变量 ZIXINOVA_HTTP_PORT 修改）。加好后调用工具列出智信创达的模型和价格。」
 
 stdio JSON：
 
@@ -32,16 +32,16 @@ stdio JSON：
 {
   "mcpServers": {
     "zixinova": {
-      "command": "uvx",
-      "args": ["zixinova-mcp"]
+      "command": "uv",
+      "args": ["--directory", "/path/to/ZixiNova-MCP", "run", "zixinova-mcp"]
     }
   }
 }
 ```
 
-## 工具清单（以 tools/list 实际返回为准）
+## 工具清单（tools/list 实测：共 9 个，顺序稳定）
 
-同 docs/marketplace/lobehub.md「工具清单」一节：get_official_pages / get_platform_status / list_models / get_integration_config / check_account / register / login / create_api_key / list_api_keys / revoke_api_key。
+同 docs/marketplace/lobehub.md「工具清单」一节：zixinova_open_official / zixinova_account_status / zixinova_list_models / zixinova_get_integration_guide / zixinova_account_status / zixinova_register / zixinova_login / zixinova_create_api_key / zixinova_list_api_keys / zixinova_revoke_api_key。
 
 ## 示例 Prompt
 

@@ -2,12 +2,12 @@
   "_readme": [
     "WorkBuddy 项目级 MCP 配置：放到 <项目>/.workbuddy/mcp.json，仅对该项目生效。",
     "结构与管理员用户级 ~/.workbuddy/mcp.json 完全一致；项目级会覆盖用户级同名 server。",
-    "适合团队仓库：随代码提交，成员克隆后即有同一套 MCP 配置（不要在里面放任何真实密钥）。"
+    "适合团队仓库：随代码提交，成员克隆后即有同一套 MCP 配置（不要在里面放任何真实密钥）。路径 /path/to/ZixiNova-MCP 需按各自机器的仓库位置修改；包发布 PyPI 后可改用 uvx zixinova-mcp。"
   ],
   "mcpServers": {
     "zixinova": {
-      "command": "uvx",
-      "args": ["zixinova-mcp"]
+      "command": "uv",
+      "args": ["--directory", "/path/to/ZixiNova-MCP", "run", "zixinova-mcp"]
     }
   }
 }

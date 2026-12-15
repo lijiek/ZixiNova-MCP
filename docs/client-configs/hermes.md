@@ -10,8 +10,8 @@ Hermes Agent 通过 MCP 配置接入 ZixiNova 官方 MCP Server，获得「注�
 {
   "mcpServers": {
     "zixinova": {
-      "command": "uvx",
-      "args": ["zixinova-mcp"]
+      "command": "uv",
+      "args": ["--directory", "/path/to/ZixiNova-MCP", "run", "zixinova-mcp"]
     }
   }
 }
@@ -37,7 +37,7 @@ Hermes Agent 通过 MCP 配置接入 ZixiNova 官方 MCP Server，获得「注�
 
 ## 验证
 
-会话中问：「列出可用的 MCP 工具」——应看到 zixinova 的工具（get_official_pages、list_models、create_api_key 等，以 tools/list 实际返回为准）。
+会话中问：「列出可用的 MCP 工具」——应看到 zixinova 的 9 个工具（zixinova_open_official、zixinova_account_status、zixinova_register、zixinova_login、zixinova_list_models、zixinova_create_api_key、zixinova_list_api_keys、zixinova_revoke_api_key、zixinova_get_integration_guide）。
 
 ## 安全注意
 

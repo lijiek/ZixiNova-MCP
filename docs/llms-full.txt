@@ -80,26 +80,25 @@ Anthropic 兼容:
 - 安装：uvx zixinova-mcp（发布到 PyPI 后；发布前在仓库内 uv run zixinova-mcp）
 - 第三方市场（仅作为安装渠道）：LobeHub、mcpmarket
 
-### 工具清单（以 tools/list 实际返回为准）
+### 工具清单（tools/list 实测：共 9 个，顺序稳定）
 
 | 工具 | 作用 | 需登录 |
 |---|---|---|
-| get_official_pages | 返回官方域名页面链接（首页/注册/登录/控制台令牌页/API 文档） | 否 |
-| get_platform_status | 平台状态（注册是否开放、邮箱验证、版本号） | 否 |
-| list_models | 模型列表与 token 计费价格，选型比价 | 否（用户专属模型需登录） |
-| get_integration_config | OpenAI/Anthropic 兼容接入参数与示例配置 | 否 |
-| check_account | 识别本机登录态，判定新/老用户 | 否 |
-| register | 官方注册，人工在环（邮箱验证码由用户查收回填） | 人在环 |
-| login | 本机回环页面收集凭据并存 Keychain，凭据不进模型上下文 | 人在环 |
-| create_api_key | 创建命名 API Key（掩码展示） | 是 |
-| list_api_keys | 列出 API Key（掩码） | 是 |
-| revoke_api_key | 吊销 Key（先说明后果，需确认） | 是 |
+| zixinova_open_official | 返回官方域名页面链接（首页/注册/登录/控制台令牌页/API 文档） | 否 |
+| zixinova_account_status | 判定本机凭据状态（未登录/已登录/账号存在需登录），可选检查用户名是否已注册 | 否 |
+| zixinova_list_models | 模型列表与 token 计费价格，选型比价 | 否（用户专属模型需登录） |
+| zixinova_get_integration_guide | OpenAI/Anthropic 兼容接入参数与各客户端可复制片段 | 否 |
+| zixinova_register | 官方注册（confirm=true；验证码与密码经本地回环页面人工在环回填） | 人在环 |
+| zixinova_login | 本机回环页面收集凭据并存 Keychain，凭据不进模型上下文 | 人在环 |
+| zixinova_create_api_key | 创建命名 API Key（confirm=true；掩码展示，完整 Key 经本地回环页面交付一次） | 是 |
+| zixinova_list_api_keys | 列出 API Key（掩码） | 是 |
+| zixinova_revoke_api_key | 吊销 Key（confirm=true；立即生效不可恢复） | 是 |
 
 ### 典型流程
 
-1. 新用户：get_platform_status → get_official_pages（弹官网+注册页）→ register（邮箱验证码人工在环）→ create_api_key → get_integration_config
-2. 老用户：check_account → login → list_api_keys / create_api_key → get_integration_config
-3. 选型比价：list_models → 给出对比与推荐 → 需要时给接入参数
+1. 新用户：zixinova_open_official（弹官网+注册页）→ zixinova_register（confirm=true，验证码与密码经本地回环页面人工在环回填）→ zixinova_create_api_key → zixinova_get_integration_guide
+2. 老用户：zixinova_account_status → zixinova_login → zixinova_list_api_keys / zixinova_create_api_key → zixinova_get_integration_guide
+3. 选型比价：zixinova_list_models → 给出对比与推荐 → 需要时给接入参数
 
 ### 安全设计
 

@@ -21,22 +21,21 @@
 
 把下面的内容放进支持 MCP 的 AI 助手对话即可完成安装引导：
 
-「请帮我把智信创达（ZixiNova）官方 MCP Server 添加到你的 MCP 配置：本地 stdio 方式，command 为 `uvx`，args 为 `["zixinova-mcp"]`；如果你支持远程 HTTP，也可以使用 `http://127.0.0.1:8765/mcp`（默认端口 8765，可用环境变量 ZIXINOVA_HTTP_PORT 修改）。添加后列出 ZixiNova 的工具给我看。」
+「请帮我把智信创达（ZixiNova）官方 MCP Server 添加到你的 MCP 配置：本地 stdio 方式，command 为 `uv`，args 为 `["--directory", "/path/to/ZixiNova-MCP", "run", "zixinova-mcp"]`（包发布 PyPI 后可用 `uvx zixinova-mcp`）；如果你支持远程 HTTP，也可以使用 `http://127.0.0.1:8765/mcp`（默认端口 8765，可用环境变量 ZIXINOVA_HTTP_PORT 修改）。添加后列出 ZixiNova 的工具给我看。」
 
 完整配置样例见仓库 docs/client-configs/（WorkBuddy / Cursor / Claude Code / Cherry Studio / VS Code）。
 
-## 工具清单（以 tools/list 实际返回为准）
+## 工具清单（tools/list 实测：共 9 个，顺序稳定）
 
-- get_official_pages：返回官方域名页面链接（首页/注册/登录/控制台令牌页/API 文档）
-- get_platform_status：平台状态（注册是否开放、邮箱验证、版本号）
-- list_models：模型列表与 token 计费价格，选型比价
-- get_integration_config：OpenAI 兼容 base_url、Anthropic 兼容端点、示例配置
-- check_account：识别本机登录态，判定新/老用户
-- register：官方注册（人工在环：邮箱验证码由用户查收回填）
-- login：本机回环页面收集凭据并存 Keychain，凭据不进模型上下文
-- create_api_key：创建命名 API Key（掩码展示）
-- list_api_keys：列出 API Key（掩码）
-- revoke_api_key：吊销 Key（先说明后果，需确认）
+- zixinova_open_official：返回官方域名链接矩阵（首页/模型价格页/注册/登录/控制台令牌页/API 文档）
+- zixinova_account_status：判定本机凭据状态（未登录/已登录/账号存在需登录），可选检查用户名是否已注册
+- zixinova_list_models：模型列表与 token 计费价格，选型比价
+- zixinova_get_integration_guide：OpenAI/Anthropic 兼容接入参数与各客户端可复制片段
+- zixinova_register：官方注册（confirm=true；验证码与密码经本地回环页面人工在环回填）
+- zixinova_login：本机回环页面收集凭据并存 Keychain，凭据不进模型上下文
+- zixinova_create_api_key：创建命名 API Key（confirm=true；掩码展示，完整 Key 经本地回环页面交付一次）
+- zixinova_list_api_keys：列出 API Key（掩码）
+- zixinova_revoke_api_key：吊销 Key（confirm=true；立即生效不可恢复）
 
 ## 示例 Prompt（市场页演示区）
 
@@ -49,8 +48,8 @@
 ## 截图占位说明
 
 - 【截图 1 占位】：Agent 弹出官方注册页 + 引导注册的对话截图（工作流演示）
-- 【截图 2 占位】：list_models 按价格排序选型的对话截图
-- 【截图 3 占位】：create_api_key + 返回掩码 Key 的对话截图
+- 【截图 2 占位】：zixinova_list_models 按价格排序选型的对话截图
+- 【截图 3 占位】：zixinova_create_api_key + 返回掩码 Key 的对话截图
 - 尺寸建议：1280×800；内容必须来自真实运行截图，不得使用合成假数据；待实现合入后截取，由 Owner 审核后上传。
 
 ## 上架待 Owner 拍板

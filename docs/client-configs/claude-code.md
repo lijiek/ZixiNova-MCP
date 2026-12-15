@@ -6,7 +6,7 @@
 
 ```bash
 # 本地 stdio（推荐）
-claude mcp add zixinova -- uvx zixinova-mcp
+claude mcp add zixinova -- uv --directory /path/to/ZixiNova-MCP run zixinova-mcp
 
 # 远程 Streamable HTTP（默认端口 8765，可用 ZIXINOVA_HTTP_PORT 修改）
 claude mcp add --transport http zixinova http://127.0.0.1:8765/mcp
@@ -18,8 +18,8 @@ claude mcp add --transport http zixinova http://127.0.0.1:8765/mcp
 {
   "mcpServers": {
     "zixinova": {
-      "command": "uvx",
-      "args": ["zixinova-mcp"]
+      "command": "uv",
+      "args": ["--directory", "/path/to/ZixiNova-MCP", "run", "zixinova-mcp"]
     }
   }
 }
