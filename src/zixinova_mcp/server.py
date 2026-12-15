@@ -222,8 +222,9 @@ def build_server() -> MCPServer:
         description=(
             "走智信创达 (ZixiNova) 官方注册流程创建新账号：弹出本地 127.0.0.1 回环"
             "页面，邮箱、密码、邮箱验证码全部在该本地页面填写 (页面上点「发送验证码」"
-            "后去邮箱查收再回填)，邮箱/密码/验证码绝不经过 AI 对话，也不作为本工具"
-            "参数。username 可作为参数 (非机密)。支持 aff_code 推广码。副作用操作："
+            "后去邮箱查收再回填，验证码 10 分钟内有效)，邮箱/密码/验证码绝不经过 "
+            "AI 对话，也不作为本工具参数。username 可作为参数 (非机密，平台上限 "
+            "20 个字符)。支持 aff_code 推广码。副作用操作："
             "会在平台创建账号，需要 confirm=true。Register a new ZixiNova account: "
             "email, password and verification code are all entered on the local "
             "loopback page (never tool arguments, never in this conversation). "
@@ -231,7 +232,9 @@ def build_server() -> MCPServer:
         ) + _kw_common(),
     )
     def zixinova_register(
-        username: Annotated[str, Field(description="要注册的用户名 (非机密)")],
+        username: Annotated[str, Field(
+            description="要注册的用户名 (非机密；平台校验上限 20 个字符)",
+        )],
         confirm: Annotated[bool, Field(
             description="必须在用户同意创建账号后设为 true 才会执行注册",
         )] = False,
@@ -254,10 +257,14 @@ def build_server() -> MCPServer:
             submitted = loopback.collect_credentials(
                 title="ZixiNova 注册 / Register 智信创达",
                 fields=[
-                    {"name": "email", "label": "邮箱 / email", "secret": False},
-                    {"name": "password", "label": "设置密码 / set password", "secret": True},
+                    {"name": "email",
+                     "label": "邮箱 / email (平台校验上限 50 个字符)",
+                     "secret": False},
+                    {"name": "password",
+                     "label": "设置密码 / set password (8-128 个字符)",
+                     "secret": True},
                     {"name": "verification_code",
-                     "label": "邮箱验证码 / email verification code (发送后填入)",
+                     "label": "邮箱验证码 / email verification code (发送后 10 分钟内有效，填入)",
                      "secret": False},
                 ],
                 timeout=config.human_timeout(),

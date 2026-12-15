@@ -7,13 +7,33 @@ loopback functions; the real loopback server is exercised separately.
 from __future__ import annotations
 
 import asyncio
+import importlib.util
+from pathlib import Path
 
 import pytest
 
 from zixinova_mcp import server as srv
 from zixinova_mcp.keychain import CredentialStore
 from zixinova_mcp.server import build_server
-from mock_upstream import serve
+
+
+def _load_scripts_mock():
+    """Load scripts/mock_upstream.py under a UNIQUE module name.
+
+    tests/qa/mock_upstream.py is a different module that must own the name
+    "mock_upstream" in sys.modules (its conftest imports it by that name);
+    importing the scripts copy by the same name breaks the QA collection.
+    """
+    path = Path(__file__).resolve().parents[2] / "scripts" / "mock_upstream.py"
+    spec = importlib.util.spec_from_file_location("zix_scripts_mock_upstream", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_scripts_mock = _load_scripts_mock()
+serve = _scripts_mock.serve
 
 
 @pytest.fixture()

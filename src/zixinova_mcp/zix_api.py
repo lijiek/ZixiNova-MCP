@@ -1,9 +1,13 @@
 """HTTP client for the ZixiNova (智信创达) platform API (new-api based).
 
-Verified upstream facts (PRD §7):
+Verified upstream facts (PRD §7, re-verified against production 2026-12-15):
   GET  /api/status            public system info
   GET  /api/pricing           public model pricing
-  POST /api/verification      send email verification code
+  GET  /api/verification      send email verification code (email in query
+                              string; purpose is a fixed server-side constant
+                              "v" — never sent by the client. TokenNexus
+                              router/api-router.go:48 + controller reads
+                              c.Query("email"); POST returns 404 in prod.)
   POST /api/user/register     username/password/email/verification_code/aff_code
   POST /api/user/login        returns access_token
   GET  /api/user/self         current user (Authorization header)
@@ -21,6 +25,7 @@ in server.py before reaching the model.
 from __future__ import annotations
 
 import os
+import urllib.parse
 from typing import Any
 
 import httpx
@@ -108,10 +113,33 @@ class ZixiNovaClient:
         return self._unwrap(self._request("GET", "/api/pricing"), "获取模型价格")
 
     def send_verification(self, email: str) -> None:
-        self._unwrap(self._request(
-            "POST", "/api/verification",
-            json_body={"email": email, "purpose": "register"},
-        ), "发送邮箱验证码")
+        """Send the email verification code (production contract: GET).
+
+        Verified against production 2026-12-15: the endpoint is
+        ``GET /api/verification?email=<urlencoded>`` (TokenNexus
+        router/api-router.go:48); the controller reads ``c.Query("email")``
+        and the purpose is a fixed server-side constant (``"v"``) — the
+        client never sends a purpose parameter. POST /api/verification
+        returns 404 in production.
+
+        Compat path (see docs/OPEN-QUESTIONS.md Q2): some local mocks only
+        implement the legacy POST shape, so when the GET fails we retry
+        once via POST (no purpose field either) before surfacing the
+        original GET error.
+        """
+        try:
+            self._unwrap(self._request(
+                "GET",
+                f"/api/verification?email={urllib.parse.quote(email, safe='')}",
+            ), "发送邮箱验证码")
+            return
+        except SafeToolError as get_error:
+            try:
+                self._unwrap(self._request(
+                    "POST", "/api/verification", json_body={"email": email},
+                ), "发送邮箱验证码")
+            except SafeToolError:
+                raise get_error from None
 
     def register(self, username: str, password: str, email: str,
                  verification_code: str, aff_code: str | None = None) -> None:
