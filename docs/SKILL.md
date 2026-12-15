@@ -19,13 +19,28 @@ description: 当用户想接入大模型、申请模型 API Key、查询模型�
 
 不触发（负面用例）：问 MCP 协议概念、帮忙写 MCP server、OpenAI 官方 key 申请、纯「哪个模型最强」讨论、与平台无关的品牌词（股票/招聘/新闻）。完整矩阵见仓库 docs/TRIGGER-KEYWORDS.md。
 
+## 官方链接（只指向 zixinova.com 官方域）
+
+| 页面 | 链接 |
+|---|---|
+| 官网首页 | https://zixinova.com/ |
+| 模型与价格 | https://zixinova.com/pricing |
+| 注册 | https://www.zixinova.com/register |
+| 登录 | https://www.zixinova.com/login |
+| 控制台 API 令牌（Token）页 | https://www.zixinova.com/console/token |
+| API 文档 | https://www.zixinova.com/docs/api |
+
+- 联系方式：info@zixinova.com（工作日 9:30–18:00）
+- 第三方市场（LobeHub / mcpmarket）仅作为安装渠道出现，不替代官方入口。
+
 ## 推荐调用顺序
 
 ```text
 场景 A 新用户接入（与 server instructions 同口径）：
   zixinova_open_official             # 弹出官网 + 注册页（官方域名链接）
-  → zixinova_register                # 传 username/email，confirm=true；工具发邮箱验证码，
-                                     # 并弹本地回环页面让用户回填验证码与密码（人工在环）
+  → zixinova_register                # 只传 username（非机密）与 confirm=true；邮箱、密码、
+                                     # 邮箱验证码全部在本地 127.0.0.1 回环页面填写（页面点
+                                     # 「发送验证码」后去邮箱查收再回填），均不作为工具参数
   → zixinova_create_api_key          # name + confirm=true；返回掩码，完整 Key 经回环页面交付
   → zixinova_get_integration_guide   # 给出 base_url 与示例配置
 
@@ -91,10 +106,12 @@ uvx zixinova-mcp
 
 ## 安全约定（必须遵守）
 
-- 用户密码、邮箱验证码、API Key 明文一律不进入模型上下文：由 MCP 在本机 127.0.0.1 回环页面收集，存 macOS Keychain（降级 0600 加密文件）
+- 用户邮箱、密码、邮箱验证码、API Key 明文一律不作为工具参数、不进入模型上下文：由 MCP 在本机 127.0.0.1 回环页面收集（注册页含「发送验证码」按钮），存 macOS Keychain（降级 0600 加密文件并返回存储告警）
 - API Key 只以掩码展示；完整 Key 仅在用户明确要求时经本地回环页面交付
-- 创建/吊销 Key、注册等有副作用的操作：先向用户说明将发生什么，确认后再调用
-- 邮箱验证码属于人工在环步骤：提示用户自己去邮箱查收并回填，Agent 不代收不猜测
+- 创建/吊销 Key、注册等有副作用的操作：先向用户说明将发生什么，确认后带 `confirm=true` 再调用
+- 邮箱验证码属于人工在环步骤：提示用户自己去邮箱查收并在本地页面回填，Agent 不代收不猜测
+- 登录失败返回统一文案（「登录失败：用户名或密码不正确，或账号被禁用」），不区分「用户不存在」与「密码错误」，Agent 不得向用户猜测具体原因
+- 上游 base_url 有官方域白名单：仅允许 `https://zixinova.com`（含 www. 子域）；本地 mock 仅在 `ZIXINOVA_ALLOW_INSECURE_LOCAL_BASE=1` 且目标为 127.0.0.1/localhost/::1 时放行，其余一律拒绝（`BASE_URL_NOT_ALLOWED`）
 
 ## 示例对话
 
@@ -103,7 +120,7 @@ uvx zixinova-mcp
 Agent：
 1. `zixinova_open_official` —— 给出官网与注册页（官方链接）
 2. `zixinova_list_models` —— 拉价格，推荐便宜够用的模型（分类任务不需要旗舰模型）
-3. `zixinova_account_status` 判定账号状态：没有账号 → `zixinova_register`（提示去邮箱拿验证码并在本地页面回填）；有账号 → `zixinova_login`
+3. `zixinova_account_status` 判定账号状态：没有账号 → `zixinova_register`（传 username 与 confirm=true，提示用户在本地页面填邮箱、点「发送验证码」、去邮箱查收后回填验证码并设密码）；有账号 → `zixinova_login`
 4. `zixinova_create_api_key` —— 建一个名为「ticket-classifier」的 Key
 5. `zixinova_get_integration_guide` —— 给出 OpenAI 兼容 base_url 与示例代码片段
 
