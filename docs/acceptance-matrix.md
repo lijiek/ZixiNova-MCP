@@ -1,9 +1,9 @@
-# ZixiNova MCP 验收矩阵（Acceptance Matrix v1.2）
+# ZixiNova MCP 验收矩阵（Acceptance Matrix v1.3）
 
 - 依据：`docs/PRD.md` F1–F8 与「验收标准（Done means）」；方法与门禁详见 `docs/test-plan.md`。
 - 级别：Must=发布前必须全绿；Should=可限期修复/带缺陷发布；Could=可带「待补」发布。
 - 状态口径：`Pass` / `Fail` / `XFail(已知缺陷)` / `Skip(原因)` / `待执行(依赖)`。
-- 最近一次真实运行：2026-12-15，分支 `Orca/zix-qa2`（已合并 main @cda4242，P0 安全整改 B-1~B-5 已在基线内），命令 `bash tests/qa/run_acceptance.sh`。结果：**38 项 = 36 Pass + 1 Skip + 1 XFail + 0 Fail，两轮完全一致（幂等）**。明细见文末「实测执行记录（P0 整改后基线）」。
+- 最近一次真实运行：2026-12-15，main @ 8ceb013（含 zix-contract e875f06「GET /api/verification 生产契约」修复），命令 `bash tests/qa/run_acceptance.sh`。结果：**38 项 = 37 Pass + 1 Skip + 0 XFail + 0 Fail，两轮完全一致（幂等，exit=0/0）**。明细见文末「实测执行记录（第三轮，main @8ceb013）」。
 
 | 编号 | 需求项 (PRD F#/验收条款) | 测试方法 | 判定标准 | 级别 | 证据 | 状态 |
 |---|---|---|---|---|---|---|
@@ -43,60 +43,63 @@
 | QA-34 | 错误处理·上游 5xx + 重试指引 | test_error_handling.py::test_upstream_5xx_retry_guidance — mock 503 | 可读错误 + 「请稍后重试」指引，不泄凭据 | Must | PASSED | Pass |
 | QA-35 | 错误处理·超时可控（非功能#5） | test_error_handling.py::test_timeout_bounded — mock 挂起 120s，ZIXINOVA_REQUEST_TIMEOUT=8s | 调用在远小于 30s 默认值的时间内（实测 ~8s）以可读超时错误返回，不挂死 | Must | PASSED | Pass |
 | QA-36 | 错误处理·网络错误脱敏 | test_error_handling.py::test_network_error_no_leak — mock 断连 | 可读错误（无法连接 ZixiNova 平台…请检查网络后重试），异常文本不含凭据、无裸 Traceback | Must | PASSED | Pass |
-| QA-37 | 回归·套件幂等（验收#7） | tests/qa/run_acceptance.sh 连跑两轮 + junitxml 逐项比对 | 两轮测试集合与结果完全一致 | Must | IDEMPOTENCY OK: 38 tests identical across 2 rounds (pass=36, fail=0, skip=2)* | Pass |
-| QA-38 | F3·上游验证码端点契约（生产实测 2026-12-15） | test_account_flows.py::test_verification_request_contract — 注册流程触发验证码请求后，断言 mock 记录的最终请求为 `GET /api/verification?email=...`、无请求体、任何请求体不含 purpose 字段 | 最终请求 method=GET 且 email 在 query、body 为空且无 purpose | Should | XFAIL（known defect, owned by zix-contract: src/zixinova_mcp/zix_api.py 仍 POST /api/verification 且带 purpose="register"；其 GET ?email= 改造已在其 worktree 就绪，合入后复跑自动转 Pass） | XFail(已知缺陷，归属 zix-contract，合入后复跑转 Pass) |
+| QA-37 | 回归·套件幂等（验收#7） | tests/qa/run_acceptance.sh 连跑两轮 + junitxml 逐项比对 | 两轮测试集合与结果完全一致 | Must | IDEMPOTENCY OK: 38 tests identical across 2 rounds (pass=37, fail=0, skip=1)* | Pass |
+| QA-38 | F3·上游验证码端点契约（生产实测 2026-12-15） | test_account_flows.py::test_verification_request_contract — 注册流程触发验证码请求后，断言 mock 记录的最终请求为 `GET /api/verification?email=...`、无请求体、任何请求体不含 purpose 字段 | 最终请求 method=GET 且 email 在 query、body 为空且无 purpose | Should | PASSED（src 已随 zix-contract e875f06 改为 GET ?email=，此前 XFail 标记已移除，本轮实跑断言通过，转为防回归守卫） | Pass |
 
-\* skip=2 的口径：含 1 个 Skip（QA-14，不适用）与 1 个 XFail（QA-38，junit 记为非 pass）；两轮完全一致。
+\* skip=1 的口径：唯一 Skip 为 QA-14（不适用）；QA-38 已随缺陷修复转 Pass，无 XFail；两轮完全一致。
 
-## 实测执行记录（P0 整改后基线，2026-12-15，Orca/zix-qa2）
+## 实测执行记录（第三轮，main @8ceb013，2026-12-15）
 
-### 背景
+### 背景与基线
 
-P0 安全整改（B-1~B-5，SECURITY-REVIEW）合入 main 后，上一版 QA 套件在 main 复跑出现 **1 failed / 7 passed / 1 xfailed / 28 errors（42 分钟）**：28 个 ERROR 均为 MCP stdio 客户端 `_queue.Empty`（server 启动即退出）。本轮（Orca/zix-qa2 worktree，已合并 main @cda4242）修复 QA 套件侧后全量复跑，以下为真实结果。
+zix-contract 的生产契约修复 **e875f06**（`send_verification` 改为 `GET /api/verification?email=...`，POST 仅作兼容回退，不再传 purpose）已合入 main；基线 commit 为 **main @ 8ceb013**（QA 套件对齐提交 c3e4f60 与 e875f06 均已在基线内）。上一轮（v1.2）QA-38 的 XFail 标记因此失效（xpassed），本轮移除该标记转为防回归守卫后全量复跑。
 
 ### 执行命令与环境
 
 - 执行命令：`bash tests/qa/run_acceptance.sh`（内部：`uv run --with pytest pytest tests/qa -q --junitxml=…` 连跑 2 轮 + python stdlib 逐项比对；junit 证据 `tests/qa/.last-run/run1.xml`、`run2.xml`）。
 - 运行环境：macOS 14.8.9 arm64；server 经 `uv run --project <repo> zixinova-mcp`（stdio）与 `--http`（Streamable HTTP，随机端口）真实启动；上游全部指向本地 mock（`ZIXINOVA_API_BASE=http://127.0.0.1:<随机端口>`），零生产调用；凭据库为一次性临时目录（file 后端），未触碰真实 Keychain。
-- 单轮实测耗时：约 71 秒（修复前因 28 个回环页驱动失败各等满 15s 端口轮询超时，被拉长到 42 分钟）。
+
+### 真实输出摘要
+
+```
+37 passed, 1 skipped in 71.93s (0:01:11)   # round 1
+37 passed, 1 skipped in 71.88s (0:01:11)   # round 2
+IDEMPOTENCY OK: 38 tests identical across 2 rounds (pass=37, fail=0, skip=1)
+round-1 exit=0 round-2 exit=0
+ACCEPTANCE: PASS
+```
 
 ### 汇总数字
 
-**38 条矩阵条目；36 Pass / 0 Fail / 1 Skip / 1 XFail**；两轮测试集合与结果逐项一致（`IDEMPOTENCY OK: 38 tests identical across 2 rounds (pass=36, fail=0, skip=2)`），round-1 exit=0，round-2 exit=0，ACCEPTANCE: PASS。
+**38 条矩阵条目；37 Pass / 0 Fail / 1 Skip / 0 XFail**；两轮测试集合与结果逐项一致，exit=0/0，ACCEPTANCE: PASS。
 
 ### 失败/未通过项清单
 
 | 编号 | 现象 | 定级 | 归属 | 处置 |
 |---|---|---|---|---|
-| QA-38（XFail） | 生产验证码端点为 `GET /api/verification?email=...`（无 purpose），当前 main 的 `src/zixinova_mcp/zix_api.py` 仍 POST 并带 `purpose="register"` | P2（功能契约偏差；生产端 POST 返回 404，验证码流程在真实平台会失败） | zix-contract | 该 worker 的 GET ?email= 改造（含 POST 兼容回退）已在其 worktree 就绪未合入；QA 侧以 pytest.xfail 显式登记（非静默跳过），mock 已双契约兼容（GET 优先 + POST 兼容路径），合入后复跑自动转 Pass |
 | QA-14（Skip） | 工具运行时不输出第三方市场链接（符合 F2「市场页仅作安装方式」设计），自动化分支不适用 | — | — | 静态核验由 test_marketplace_assets 覆盖并 Pass；无需修复 |
 
-另：上一轮的 QA-31（XFail，SKILL.md 缺官方链接）本轮转 Pass —— zix-docs 的修复已合入 main，本轮实跑断言通过，并独立复核（`grep -c zixinova.com docs/SKILL.md` = 9，工具名已为 zixinova_* 全名）。
-
-### 本轮修复的 QA 脚本问题（对 P0 整改后真实实现的误报/失配）
-
-- **B-4 本地 mock 放行 flag 缺失（28 个 ERROR 的根因）**：`validate_base_url()` 现要求本地 http 上游必须 `ZIXINOVA_ALLOW_INSECURE_LOCAL_BASE=1`；conftest 的 stdio fixture 与 http fixture 此前只设 `ZIXINOVA_API_BASE` → server 启动即退出、客户端队列空。已修复：所有指向本地 mock 的 env（stdio_client、http_base_url 的 session mock）同时显式设置该 flag；mock 绑定确认 127.0.0.1。
-- **B-1 一次性 token 页面驱动失配**：回环页 URL 现为 `http://127.0.0.1:<port>/<one-time-token>`，裸 GET/POST 一律 404。新增「假浏览器 shim」：BROWSER 指向记录 argv 的脚本（等价于真实用户从浏览器拿到 URL 的通道），驱动只使用 server 主动交付的 token URL；拿不到 token URL 时记录为 error，绝不猜测或绕过 token/Host/Origin 校验。回环页安全拒绝路径的负向断言归属 tests/unit/test_loopback.py（QA 层不改 src、不关校验）。
-- **B-3 同页收集 email**：注册回环页字段现为 email+password+verification_code 同页；register_user 驱动补填 email，并模拟页面「发送验证码」按钮对 token 保护的 `/send-code` 端点发 POST（带同源 Origin），触发上游验证码请求。
-- **验证码端点双契约**：mock 上游 `/api/verification` 同时接受 GET（`?email=`，生产契约）与 POST（兼容路径），并记录每次请求的 method/query/body；新增 QA-38 断言最终请求为 GET + query email + 无 purpose（当前 xfail）。
-- **QA-25 误报**：浏览器 shim 及其 URL 日志原放进凭据目录会被 0600 断言命中 → 移到 creds_dir 之外。
-- **QA-27 误报**：`tests/unit/test_loopback.py` 的合成展示密钥 `demokey-b1-once-…`（他人所有文件，值明显为合成物）被静态扫描命中 → 白名单放行该前缀并注明来源。
-- QA-26 证据采集顺序调整：在一次性 POST 提交前捕获 lsof 绑定，避免与页面关闭竞态导致证据缺失。
+无 Fail、无 XFail。本轮唯一脚本侧改动：移除 QA-38 的 `pytest.mark.xfail` 装饰器（缺陷已由 zix-contract e875f06 修复，xpassed 标记失效），断言原样保留。
 
 ### 遗留待办
 
-- QA-38：待 zix-contract 的 `GET /api/verification?email=` 改造合入 main 后复跑（xfail 自动转 Pass）。
 - QA-11：人工路由抽验（需真实客户端环境，长期遗留项）。
 
 ---
 
-## 历史记录（P0 整改前基线，2026-12-15，Orca/zix-qa，main @9de8733）
+## 历史记录
 
-- 37 条 = 35 Pass / 0 Fail / 1 Skip / 1 XFail（QA-31），幂等通过。该基线在 P0 安全整改合入前采集，其回环页驱动与 base URL 行为已被上方 v1.2 记录取代；mock 端点补齐、进程树端口发现、掩码实质校验、文档合成值白名单等 QA 脚本修复延续至今。
+### 第二轮（P0 整改后基线，2026-12-15，Orca/zix-qa2，main @cda4242）
+
+- **38 条 = 36 Pass / 0 Fail / 1 Skip / 1 XFail**，幂等通过，单轮约 71s。背景：P0 安全整改（B-1~B-5）合入后旧套件在 main 复跑曾出现 1 failed / 7 passed / 1 xfailed / 28 errors（42 分钟，`_queue.Empty`），QA 侧修复后转绿。本轮修复的 QA 脚本问题：B-4 本地 mock 放行 flag（`ZIXINOVA_ALLOW_INSECURE_LOCAL_BASE=1`）缺失致 server 启动即退出；B-1 一次性 token 回环页驱动失配（新增假浏览器 shim 获取 token URL，不绕过 token/Host/Origin 校验）；B-3 注册回环页同页 email 补填 + 驱动 token 保护的 `/send-code`；mock 验证码端点双契约兼容并记录 method/query/body（新增 QA-38，当时 xfail）；浏览器 shim 移出凭据目录（QA-25）；`demokey-b1-once-` 合成值入白名单（QA-27）；绑定证据改在一次性提交前捕获（QA-26）。另：QA-31（SKILL.md 缺官方链接）随 zix-docs 修复合入由 XFail 转 Pass（grep 复核 9 处官方链接）。
+
+### 第一轮（P0 整改前基线，2026-12-15，Orca/zix-qa，main @9de8733）
+
+- 37 条 = 35 Pass / 0 Fail / 1 Skip / 1 XFail（QA-31），幂等通过。该基线在 P0 安全整改合入前采集；mock 端点补齐、进程树端口发现、掩码实质校验、文档合成值白名单等 QA 脚本修复延续至今。
 
 ## 汇总口径与复跑指引
 
 - 矩阵条目总数：38（QA-01 ~ QA-38）。
-- 发布门禁（Must 全绿）现状：全部 Must 条目为 Pass；非 Pass 仅 QA-38 的 XFail（Should 级，P2 契约缺陷，归属 zix-contract，见 test-plan §4「可带缺陷发布」与 §5 定级）。
+- 发布门禁（Must 全绿）现状：全部 Must 条目为 Pass，无 Fail、无 XFail；唯一非 Pass 为 QA-14 的 Skip（不适用，静态项已覆盖并 Pass）。
 - 复跑：`bash tests/qa/run_acceptance.sh`；单轮快速跑：`uv run --with pytest pytest tests/qa -q`。产物在 `tests/qa/.last-run/`（已 gitignore，不入库）。
-- 遗留待办：QA-38 待 zix-contract 合入后复跑确认；QA-11 人工路由抽验（需真实客户端）。
+- 遗留待办：QA-11 人工路由抽验（需真实客户端）。
