@@ -191,7 +191,7 @@ class _MockPlatform:
                     key = {
                         "id": 13 + len(outer.created_keys),
                         "name": name,
-                        "key": "sk-mockfullkey000000000000000000000000012345",
+                        "key": "sk-zxtest-mockflowfullkey0000000000012345",
                     }
                     outer.created_keys.append(key)
                     self._json(
