@@ -288,3 +288,75 @@ $ uv run pytest tests/unit tests/contract tests/integration -q
 `uv run pytest -q` 的 tests/qa 全量（40+ 分钟）由 QA worker（ctx_ac4287ac723d）负责对齐
 与复跑，本节不重复执行；QA mock 暂为 POST-only，由 src 侧 GET→POST 兼容回退覆盖，
 QA 验收套件另有专用一键入口 `bash tests/qa/run_acceptance.sh`（自带 junitxml 与幂等双跑）。
+
+---
+
+# Public mode 与公网部署复验（main @f7a1808，2026-12-16）
+
+背景：main 合入 public mode 匿名只读模式（06b2133，`ZIXINOVA_PUBLIC_MODE=1` / `--public`）
+与公网部署（`https://zixinova.com/api/mcp`，nginx 反代 127.0.0.1:8765，详见
+`docs/DEPLOYMENT.md`）。本节为本机 `main @ f7a1808` worktree 上的真实复验记录；
+探测脚本与原始输出归档于 `.agents/verification/`（探测日志含时间戳，不入库原始 curl 头）。
+
+## 18. 本地 public mode 实测（stdio + Streamable HTTP，SDK 客户端）
+
+执行：`uv run python .agents/verification/probe_public_mode_local.py`（真实子进程启动
+server 两次：① stdio + `ZIXINOVA_PUBLIC_MODE=1`；② `--http --public` 绑定 127.0.0.1
+随机端口），经官方 mcp SDK 客户端断言（脚本内置 assert，任何一条不满足即非零退出）：
+
+```
+"stdio:tools_list": ["zixinova_open_official", "zixinova_list_models", "zixinova_get_integration_guide"]
+"http:tools_list":  ["zixinova_open_official", "zixinova_list_models", "zixinova_get_integration_guide"]
+# 6 个账号工具逐一 tools/call（stdio 与 HTTP 两种传输，共 12 次调用）：
+#   每次返回 structured_content，status="error"、error_code="PUBLIC_MODE_DISABLED"
+"stdio:creds_dir_created": false          # file 凭据库目录从未被创建 → 凭据路径零触达
+"stdio:audit_all_mode_public": true       # 审计日志每一行均带 mode="public"
+"stdio:audit_no_credential_fields": true  # 审计日志无 password/verification_code/api_key/access_token/email 字段
+PROBE OK: public mode verified locally (stdio + http)
+```
+
+- tools/list 恰为 3 个白名单工具，6 个账号工具不在列表中；直接调用在 call 边界被
+  短路为结构化 `PUBLIC_MODE_DISABLED` 拒绝（协议层非 isError，语义为结构化错误载荷）。
+- **回环页面 / Keychain 未被调用**：凭据库目录（file 后端，惰性创建）全程未创建，
+  即没有任何凭据读写路径执行；单元测试侧另有类级 monkeypatch 间谍
+  （tests/unit/test_public_mode.py 的 `forbid_side_paths`：把 `ZixiNovaClient._request`
+  与 `CredentialStore.get/set` 替换为记录+raise 的桩）覆盖同一断言，本轮
+  `uv run pytest -q`（105 passed / 1 skipped / 0 failed）全部通过。
+
+## 19. 公网端点实测（https://zixinova.com/api/mcp，只读/无副作用）
+
+执行：`uv run python .agents/verification/probe_public_endpoint.py`（纯匿名只读探测：
+initialize / tools/list / 3 个白名单工具调用 / 6 个被禁工具调用 / 并发 ping）：
+
+```
+initialize   -> HTTP 200 + mcp-session-id（serverInfo.name = "zixinova-mcp"）
+tools/list   -> HTTP 200，恰 3 个工具：zixinova_open_official / zixinova_list_models
+                / zixinova_get_integration_guide
+tools/call zixinova_list_models -> HTTP 200，{"status":"ok","count":62}（上游只读 GET /api/pricing）
+tools/call zixinova_register / zixinova_login / zixinova_account_status
+           / zixinova_create_api_key / zixinova_list_api_keys / zixinova_revoke_api_key
+           -> 全部 {"status":"error","error_code":"PUBLIC_MODE_DISABLED"}
+PROBE OK: public endpoint verified (initialize/tools/list/models/disabled)
+```
+
+配套实测（命令与输出摘要）：
+
+```
+# 8765 后端端口不可从公网直连（无监听）：
+$ curl -s -o /dev/null -w "%{http_code}" --max-time 8 http://43.103.44.155:8765/mcp
+000    # curl exit=28（超时，无公网监听，符合仅 127.0.0.1 绑定预期）
+
+# TLS 证书有效期：
+$ echo | openssl s_client -connect zixinova.com:443 -servername zixinova.com | openssl x509 -noout -dates -subject
+subject= /CN=zixinova.com
+notBefore=Nov  5 10:38:23 2026 GMT
+notAfter=Feb  3 10:38:22 2027 GMT      # Let's Encrypt，TLSv1.2/1.3
+
+# 429 限流（nginx limit_req zone=mcp 10r/s burst=10 nodelay）：
+# 36 个并发无会话 POST ping → {"count_429": 9, "count_400": 27}
+# （400 为无会话请求的正常协议错误；burst 耗尽后 nginx 返回 429）
+```
+
+公网端点为匿名只读：**任何用户凭据不经公网服务器**（register/login/Key 类工具在
+call 边界短路，回环页面与 Keychain 代码路径不可达），与 §18 本地证据及
+`docs/DEPLOYMENT.md` §5 生产记录一致。

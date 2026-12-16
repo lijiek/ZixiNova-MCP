@@ -1,0 +1,13 @@
+# 429 burst check, 2026-12-16, 36 concurrent no-session POSTs to https://zixinova.com/api/mcp
+# (400 = normal JSON-RPC protocol error without a session; 429 = nginx limit_req zone=mcp 10r/s burst=10 nodelay)
+{"codes": [400, 400, 429, 400, 400, 400, 400, 400, 400, 429, 400, 400, 400, 400, 429, 400, 400, 400, 400, 400, 400, 400, 400, 400, 400, 400, 429, 429, 429, 429, 400, 429, 429, 400, 400, 400], "count_429": 9, "count_400": 27, "count_200": 0}
+
+# External reachability of backend port (from local machine):
+# $ curl -s -o /dev/null -w "%{http_code}" --max-time 8 http://43.103.44.155:8765/mcp
+# 000, curl exit=28 (timed out — no public listener)
+
+# TLS:
+# $ echo | openssl s_client -connect zixinova.com:443 -servername zixinova.com | openssl x509 -noout -dates -subject
+# subject= /CN=zixinova.com
+# notBefore=Nov  5 10:38:23 2026 GMT
+# notAfter=Feb  3 10:38:22 2027 GMT
