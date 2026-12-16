@@ -1,0 +1,18 @@
+{
+ "command": "/Users/jienl/.local/bin/uv --directory /Users/jienl/workspaces/ZixiNova-MCP run zixinova-mcp",
+ "protocol_version": "2025-11-25",
+ "server_name": "zixinova-mcp",
+ "tool_count": 9,
+ "tool_names": [
+  "zixinova_account_status",
+  "zixinova_create_api_key",
+  "zixinova_get_integration_guide",
+  "zixinova_list_api_keys",
+  "zixinova_list_models",
+  "zixinova_login",
+  "zixinova_open_official",
+  "zixinova_register",
+  "zixinova_revoke_api_key"
+ ],
+ "open_official_is_error": false
+}

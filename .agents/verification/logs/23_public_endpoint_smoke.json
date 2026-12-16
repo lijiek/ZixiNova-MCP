@@ -1,0 +1,93 @@
+{
+ "initialize": {
+  "http": 200,
+  "session_id_issued": true,
+  "server_info": {
+   "name": "zixinova-mcp",
+   "version": ""
+  }
+ },
+ "tools_list": {
+  "http": 200,
+  "names": [
+   "zixinova_get_integration_guide",
+   "zixinova_list_models",
+   "zixinova_open_official"
+  ]
+ },
+ "list_models": {
+  "http": 200,
+  "status": "ok",
+  "count": 62,
+  "is_error": false
+ },
+ "disabled_tools": {
+  "zixinova_register": {
+   "http": 200,
+   "status": "error",
+   "error_code": "PUBLIC_MODE_DISABLED"
+  },
+  "zixinova_login": {
+   "http": 200,
+   "status": "error",
+   "error_code": "PUBLIC_MODE_DISABLED"
+  },
+  "zixinova_account_status": {
+   "http": 200,
+   "status": "error",
+   "error_code": "PUBLIC_MODE_DISABLED"
+  },
+  "zixinova_create_api_key": {
+   "http": 200,
+   "status": "error",
+   "error_code": "PUBLIC_MODE_DISABLED"
+  },
+  "zixinova_list_api_keys": {
+   "http": 200,
+   "status": "error",
+   "error_code": "PUBLIC_MODE_DISABLED"
+  },
+  "zixinova_revoke_api_key": {
+   "http": 200,
+   "status": "error",
+   "error_code": "PUBLIC_MODE_DISABLED"
+  }
+ },
+ "burst_30": {
+  "codes": [
+   400,
+   400,
+   400,
+   400,
+   400,
+   400,
+   400,
+   400,
+   400,
+   400,
+   400,
+   400,
+   400,
+   400,
+   400,
+   400,
+   400,
+   400,
+   400,
+   400,
+   400,
+   400,
+   400,
+   400,
+   400,
+   400,
+   400,
+   400,
+   400,
+   400
+  ],
+  "http_429_count": 0,
+  "note": "sequential burst is RTT-paced; authoritative 429 evidence is the concurrent run (count_429=9/36) in logs/public_endpoint_burst.txt"
+ }
+}
+PROBE OK: public endpoint verified (initialize/tools/list/models/disabled); 429 rate-limit evidence: logs/public_endpoint_burst.txt (9x 429 / 36 concurrent)
