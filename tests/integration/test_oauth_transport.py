@@ -3,8 +3,10 @@
 No real accounts, no real tokens, no network beyond 127.0.0.1:
   - a local mock platform serves /oauth/authorize (302 back with code+state),
     /oauth/token (validates grant_type + S256(code_verifier) against the
-    challenge seen at authorize time), /oauth/introspect and the new-api
-    shaped /api/user/* + /api/token/* endpoints;
+    challenge seen at authorize time) and the OAuth 2.1 protected-resource
+    endpoints /api/oauth2/account*; per the platform contract the dashboard
+    chain (/api/user/self, /api/token/*) ALWAYS 401s an oauth token, and
+    /oauth/introspect is never called by MCP;
   - test 1 runs the full browser-simulated flow in-process: the test acts as
     the user agent (GETs the authorize URL, follows the redirect onto the
     local callback), the code is exchanged with the real PKCE verifier and
@@ -50,13 +52,19 @@ def _s256(verifier: str) -> str:
 
 
 class _MockPlatform:
-    """Minimal new-api + OAuth2.1 mock. Records every request for assertions."""
+    """Minimal new-api + OAuth2.1 mock. Records every request for assertions.
+
+    Enforces the platform contract: the dashboard auth chain
+    (/api/user/self, /api/token/*) ALWAYS 401s an oauth access token; oauth
+    tokens are only valid on /api/oauth2/account*.
+    """
 
     def __init__(self) -> None:
         self.requests: list[tuple[str, str, str | None]] = []  # (method, path, bearer)
         self.challenges: dict[str, str] = {}  # state -> code_challenge
         self.redirect_uris: dict[str, str] = {}
-        self.introspect_active = True
+        self.oauth_token_invalid = False  # simulate revoked/expired oat_
+        self.created_keys: list[dict] = []
 
     def start(self) -> str:
         outer = self
@@ -77,6 +85,11 @@ class _MockPlatform:
                 self.end_headers()
                 self.wfile.write(body)
 
+            def _valid_oauth_token(self) -> bool:
+                if outer.oauth_token_invalid:
+                    return False
+                return self._bearer() in (MOCK_ACCESS_TOKEN, SEED_TOKEN)
+
             def _record(self) -> str:
                 path = self.path.split("?")[0]
                 outer.requests.append((self.command, path, self._bearer()))
@@ -87,21 +100,28 @@ class _MockPlatform:
                 if path == "/oauth/authorize":
                     self._handle_authorize()
                     return
-                if path == "/api/user/self":
-                    if self._bearer() not in (MOCK_ACCESS_TOKEN, SEED_TOKEN):
-                        self._json({"success": False, "message": "unauthorized"}, 401)
-                        return
-                    self._json({"success": True, "data": {"username": "oauth-user"}})
+                if path == "/api/user/self" or path.startswith("/api/token"):
+                    # Platform contract: the dashboard auth chain only accepts
+                    # login-session JWT / pat_ tokens + New-Api-User; an oat_
+                    # token ALWAYS gets 401 invalid_token here.
+                    self._json({"error": "invalid_token"}, 401)
                     return
-                if path == "/api/token/":
-                    if self._bearer() not in (MOCK_ACCESS_TOKEN, SEED_TOKEN):
-                        self._json({"success": False, "message": "unauthorized"}, 401)
+                if path == "/api/oauth2/account":
+                    if not self._valid_oauth_token():
+                        self._json({"error": "invalid_token"}, 401)
                         return
-                    self._json({"success": True, "data": [
-                        {"id": 7, "name": "mock-key", "status": 1,
-                         "key": "sk-mockkey1234567890"}]})
+                    self._json({
+                        "id": 7, "username": "oauth-user",
+                        "email": "oauth-user@example.com", "group": "default",
+                        "quota": 100000000,
+                        "api_keys": [
+                            {"id": 7, "name": "mock-key", "status": 1,
+                             "created_time": 1765000000, "expired_time": -1,
+                             "masked_key": "sk-****abcd"},
+                        ],
+                    })
                     return
-                self._json({"success": False, "message": "not found"}, 404)
+                self._json({"error": "not_found"}, 404)
 
             def _handle_authorize(self) -> None:
                 query = urllib.parse.parse_qs(
@@ -138,31 +158,64 @@ class _MockPlatform:
                     for k, v in (kv.split("=", 1) for kv in raw.split("&") if "=" in kv)
                 }
 
+            def _read_json(self) -> dict:
+                length = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(length).decode("utf-8", "replace")
+                try:
+                    payload = json.loads(raw) if raw else {}
+                except ValueError:
+                    return {}
+                return payload if isinstance(payload, dict) else {}
+
             def do_POST(self):  # noqa: N802
                 path = self._record()
-                form = self._read_form()
                 if path == "/oauth/token":
-                    self._handle_token(form)
+                    self._handle_token(self._read_form())
                     return
-                if path == "/oauth/introspect":
-                    self._json({
-                        "active": outer.introspect_active,
-                        "sub": "oauth-user" if outer.introspect_active else None,
-                    })
+                if path.startswith("/api/token") or path == "/api/user/self":
+                    # Dashboard chain never accepts an oauth token.
+                    self._json({"error": "invalid_token"}, 401)
                     return
-                if path == "/api/token/":
-                    if self._bearer() not in (MOCK_ACCESS_TOKEN, SEED_TOKEN):
-                        self._json({"success": False, "message": "unauthorized"}, 401)
+                if path == "/api/oauth2/account/keys":
+                    if not self._valid_oauth_token():
+                        self._json({"error": "invalid_token"}, 401)
                         return
-                    self._json({"success": True, "data": {"id": 9}})
-                    return
-                if path.startswith("/api/token/") and path.endswith("/key"):
-                    if self._bearer() not in (MOCK_ACCESS_TOKEN, SEED_TOKEN):
-                        self._json({"success": False, "message": "unauthorized"}, 401)
+                    body = self._read_json()
+                    name = str(body.get("name") or "")
+                    if not name or len(name) > 50:
+                        self._json({"error": "invalid_request"}, 400)
                         return
-                    self._json({"success": True, "data": {"key": "sk-mockfullkey123456"}})
+                    if len(outer.created_keys) >= 3:  # tiny quota for tests
+                        self._json({"error": "limit_exceeded"}, 400)
+                        return
+                    key = {
+                        "id": 13 + len(outer.created_keys),
+                        "name": name,
+                        "key": "sk-mockfullkey000000000000000000000000012345",
+                    }
+                    outer.created_keys.append(key)
+                    self._json(
+                        {k: key[k] for k in ("id", "name", "key")}, 201)
                     return
-                self._json({"success": False, "message": "not found"}, 404)
+                self._json({"error": "not_found"}, 404)
+
+            def do_DELETE(self):  # noqa: N802
+                path = self._record()
+                if path.startswith("/api/oauth2/account/keys/"):
+                    if not self._valid_oauth_token():
+                        self._json({"error": "invalid_token"}, 401)
+                        return
+                    try:
+                        key_id = int(path.rsplit("/", 1)[1])
+                    except ValueError:
+                        self._json({"error": "not_found"}, 404)
+                        return
+                    if key_id == 404404:  # reserved "missing" id for tests
+                        self._json({"error": "not_found"}, 404)
+                        return
+                    self._json({"success": True})
+                    return
+                self._json({"error": "not_found"}, 404)
 
             def _handle_token(self, form: dict[str, str]) -> None:
                 if form.get("grant_type") != "authorization_code":
@@ -279,17 +332,41 @@ def test_oauth_flow_end_to_end_against_mock_platform(mock_platform, monkeypatch)
     assert payload["status"] == "ok"
     assert payload["account_state"] == "logged_in"
     assert payload["logged_in_as"] == "oauth-user"
+    assert payload["source"] == "oauth2"
 
     payload = asyncio.run(call("zixinova_list_api_keys", {}))
     assert payload["status"] == "ok" and payload["count"] == 1
     assert payload["keys"][0]["id"] == 7
+    assert payload["keys"][0]["api_key_masked"] == "sk-****abcd"
 
-    # The platform saw the Bearer token (never as a tool argument).
-    assert ("GET", "/api/token/", MOCK_ACCESS_TOKEN) in mock_platform.requests
-    assert ("POST", "/oauth/introspect", None) in mock_platform.requests
+    # Platform contract: the oauth token hit the /api/oauth2/account*
+    # protected-resource endpoints ONLY — never the dashboard chain (which
+    # 401s oat_ tokens) and never introspection (MCP doesn't call it).
+    assert ("GET", "/api/oauth2/account", MOCK_ACCESS_TOKEN) in mock_platform.requests
+    assert ("POST", "/oauth/introspect", None) not in mock_platform.requests
+    dashboard_hits = [r for r in mock_platform.requests
+                      if r[1].startswith("/api/token") or r[1] == "/api/user/self"]
+    assert dashboard_hits == [], dashboard_hits
 
-    # Revoked/expired via introspection -> AUTH_EXPIRED.
-    mock_platform.introspect_active = False
+    # Create + revoke go through the oauth2 keys endpoints.
+    payload = asyncio.run(call("zixinova_create_api_key", {
+        "name": "mcp-created", "confirm": True, "deliver_full_key": False}))
+    assert payload["status"] == "ok" and payload["created"] is True
+    assert payload["source"] == "oauth2"
+    assert payload["id"] == 13
+    assert ("POST", "/api/oauth2/account/keys", MOCK_ACCESS_TOKEN) \
+        in mock_platform.requests
+    assert mock_platform.created_keys[0]["name"] == "mcp-created"
+
+    payload = asyncio.run(call("zixinova_revoke_api_key",
+                               {"key_id": 13, "confirm": True}))
+    assert payload["status"] == "ok" and payload["revoked"] is True
+    assert ("DELETE", "/api/oauth2/account/keys/13", MOCK_ACCESS_TOKEN) \
+        in mock_platform.requests
+
+    # Revoked/expired token -> platform 401 on the protected resource
+    # -> structured AUTH_EXPIRED with re-auth guidance.
+    mock_platform.oauth_token_invalid = True
     payload = asyncio.run(call("zixinova_account_status", {}))
     assert payload["error_code"] == "AUTH_EXPIRED"
 
@@ -367,8 +444,9 @@ def test_stdio_oauth_server_uses_seeded_token(mock_platform, tmp_path: Path):
     payload = json.loads(text)
     assert payload["status"] == "ok"
     assert payload["count"] == 1
-    # The seeded token travelled as the Authorization header.
-    assert ("GET", "/api/token/", SEED_TOKEN) in mock_platform.requests
+    # The seeded token travelled as the Authorization header, to the oauth2
+    # protected-resource endpoint (never the dashboard chain).
+    assert ("GET", "/api/oauth2/account", SEED_TOKEN) in mock_platform.requests
 
 
 @pytest.mark.integration

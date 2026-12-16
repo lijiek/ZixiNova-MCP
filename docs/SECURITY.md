@@ -242,25 +242,48 @@ Owner 决定：账号类能力（注册/登录/API Key 管理）**不能靠用�
 6. 账号类工具读取 token 的顺序：MCP 传输 `Authorization: Bearer` 头（HTTP 场景，
    由客户端持有；server 在调用边界捕获进 contextvar，token 永不成为工具参数）→
    本机凭据库（stdio 场景；**公网服务器从不读本机凭据库**）。无 token → 结构化
-   `AUTH_REQUIRED`，token 过期/上游 401/introspection `active=false` → `AUTH_EXPIRED`，
-   均附官方登录/注册/控制台入口与授权方式说明——**绝不要求用户把密码贴给模型**。
+   `AUTH_REQUIRED`，token 过期/平台受保护资源端点 401 `invalid_token` →
+   `AUTH_EXPIRED`，均附官方登录/注册/控制台入口与授权方式说明——**绝不要求用户把
+   密码贴给模型**。
 7. `zixinova_register` 只返回官方注册页引导（注册本质是建账号，OAuth 无法替代），
-   不发起任何上游请求；`zixinova_account_status` 基于 token introspection 判定，
-   **移除用户名存在性探测**（防账号枚举，R8 口径扩展到 oauth 模式）。
+   不发起任何上游请求；`zixinova_account_status` 调平台 OAuth 2.1 受保护资源端点
+   `GET /api/oauth2/account` 判定授权有效性，**移除用户名存在性探测**（防账号
+   枚举，R8 口径扩展到 oauth 模式）。
 8. 上游 401 统一映射为 `UnauthorizedError`（error_code=AUTH_EXPIRED）；登录端点
    例外——`POST /api/user/login` 收到 401 仍按 B-2 统一文案处理（legacy 模式不变）。
+9. **OAuth 2.1 受保护资源端点（平台契约，已确认）**：oauth 模式的账号类工具只调
+   `/api/oauth2/account*` 三个端点（GET account / POST account/keys / DELETE
+   account/keys/:id），鉴权仅 `Authorization: Bearer <oat_>`（无 `New-Api-User`
+   头、无分页参数）；仪表盘鉴权链（`/api/token/*`、`/api/user/self`）只认登录
+   会话 JWT / pat_，oat_ 必然 401，MCP 侧禁止用 oauth token 调用它们。错误映射：
+   401 `invalid_token` → `AUTH_EXPIRED`；403 `insufficient_scope` → 结构化
+   `INSUFFICIENT_SCOPE`（注明缺失 scope）；400 `limit_exceeded` → 结构化
+   `KEY_LIMIT_EXCEEDED`（引导去控制台清理）；404 `not_found` → 结构化
+   `KEY_NOT_FOUND`。**MCP 不调用 `/oauth/introspect`**（平台确认 RS 不调用完全
+   允许；`oauth_client.introspect_token` 函数保留但工具路径不再调用）。
+10. **完整 Key 交付**：平台只在创建响应（201）里返回一次完整 `sk-`；本地 stdio
+    模式仅经本地 127.0.0.1 回环页面交付一次，公网端点只返回掩码（完整 Key 不进
+    模型上下文、不进日志）；`api_keys` 列举永远只有平台侧 `masked_key`。
 
 **向后兼容**：默认模式（既非 public 也非 oauth）行为完全不变，legacy 回环页面
-登录路径原样保留；public mode（非 oauth）仍为 3 工具匿名只读白名单。
+登录路径与 `/api/token/*` 上游调用原样保留；public mode（非 oauth）仍为 3 工具
+匿名只读白名单。
 
-**测试证据**：`tests/unit/test_oauth_mode.py`（26 项：无凭据参数、AUTH_REQUIRED
-零上游请求、mock token 成功、过期→AUTH_EXPIRED、introspect 失效、Bearer 头优先、
-callback state/Host/重放拒绝、PKCE S256、public+oauth 矩阵、默认模式不变）与
+**测试证据**：`tests/unit/test_oauth_mode.py`（30 项：无凭据参数、AUTH_REQUIRED
+零上游请求、mock token 成功、过期→AUTH_EXPIRED、introspect 永不调用、
+401/403/400/404 结构化映射、Bearer 头优先、callback state/Host/重放拒绝、
+PKCE S256、public+oauth 矩阵、默认模式不变）、
+`tests/unit/test_oauth_account_endpoints.py`（11 项：oauth 模式请求真实打到
+`/api/oauth2/account*` 的 URL/方法/Bearer-only 头断言、无 New-Api-User 头、
+无分页参数、完整 Key 仅回环页交付、公网仅掩码、默认模式仍打 `/api/token/*`）与
 `tests/integration/test_oauth_transport.py`（3 项：mock 平台全流程——浏览器模拟
 GET authorize → 302 → 回调 → PKCE 兑换 → Keychain 存储 → 账号工具走真实调用边界；
 stdio 子进程带 seed token 的 Bearer 透传；无 token 时 AUTH_REQUIRED 且零上游请求）。
 全部使用 mock/假 token，无真实账号。
 
-**平台契约**：端点/scope/client_id 集中在 `config.py`（`OAUTH_AUTHORIZE_PATH` 等，
-均标注 TODO(platform-contract)）；期望的平台接口与待确认项见
-`docs/PLATFORM-CONTRACT.md`。
+**平台契约**：端点/scope/client_id/受保护资源端点已确认（2026-12-16，平台分支
+`feat/oauth21-mcp-authz`），全部集中在 `config.py`（`OAUTH_*` 常量 +
+`OAUTH_ACCOUNT_PATH` / `OAUTH_ACCOUNT_KEYS_PATH`）；结论见
+`docs/PLATFORM-CONTRACT.md`。client_id 为平台幂等预置的固定 public client
+`zixinova-mcp`，MCP 不实现 RFC 7591 动态注册。授权需用户在平台同意页点击一次
+「Authorize」，拒绝时回调携带 `error=access_denied`（MCP 已兼容 `?error=` 回调）。
