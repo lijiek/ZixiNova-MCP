@@ -111,6 +111,87 @@ def public_mode(argv: list[str] | None = None) -> bool:
     return os.environ.get(ENV_PUBLIC_MODE, "").strip().lower() in {"1", "true", "yes", "on"}
 
 
+# --- OAuth 2.1 + PKCE mode (account tools without password-through-MCP) ------
+# Enabled with ZIXINOVA_AUTH_MODE=oauth or the --oauth CLI flag (composable
+# with --public / --http). In oauth mode the account tools never accept a
+# username/password: the local stdio server opens the platform authorization
+# endpoint in the browser (PKCE S256), receives the code on a loopback-only
+# callback (one-time state, TTL <= 10 min), exchanges it for tokens and
+# stores them in the macOS Keychain (or 0600 file fallback).
+#
+# PLATFORM CONTRACT (pending confirmation, see docs/PLATFORM-CONTRACT.md):
+# every endpoint/scope/client-id value below is centralized here on purpose.
+# Do not scatter new OAuth endpoints elsewhere.
+ENV_OAUTH_MODE = "ZIXINOVA_AUTH_MODE"
+ENV_OAUTH_CLIENT_ID = "ZIXINOVA_OAUTH_CLIENT_ID"
+# Platform contract (coordinator msg_0292c16b1eca, 2026-12-16): scopes are
+# mcp:read / account:read / account:write; tokens are opaque and validated
+# via introspection; authorization codes are one-time, TTL <= 300s; only
+# S256 is accepted (plain rejected); redirect_uri is an EXACT whitelist.
+# Still TODO(platform-contract): the registered client_id, token/introspect
+# response field names, introspect auth (see docs/PLATFORM-CONTRACT.md).
+DEFAULT_OAUTH_CLIENT_ID = "zixinova-mcp"
+DEFAULT_OAUTH_SCOPES = "mcp:read account:read account:write"
+OAUTH_AUTHORIZE_PATH = "/oauth/authorize"    # TODO(platform-contract)
+OAUTH_TOKEN_PATH = "/oauth/token"            # TODO(platform-contract)
+OAUTH_INTROSPECT_PATH = "/oauth/introspect"  # TODO(platform-contract)
+OAUTH_CALLBACK_PATH = "/oauth/callback"
+# The platform whitelists redirect_uri EXACTLY, so the callback uses a fixed
+# loopback port (override with ZIXINOVA_OAUTH_CALLBACK_PORT if taken).
+OAUTH_CALLBACK_HOST = "127.0.0.1"
+ENV_OAUTH_CALLBACK_PORT = "ZIXINOVA_OAUTH_CALLBACK_PORT"
+DEFAULT_OAUTH_CALLBACK_PORT = 8642
+# B-1 analogue: the authorization state (and therefore the callback server)
+# must live at most 10 minutes (one authorization attempt).
+OAUTH_STATE_TTL = 600.0
+
+
+def oauth_callback_port() -> int:
+    try:
+        return int(os.environ.get(ENV_OAUTH_CALLBACK_PORT, DEFAULT_OAUTH_CALLBACK_PORT))
+    except ValueError:
+        return DEFAULT_OAUTH_CALLBACK_PORT
+
+
+def oauth_mode(argv: list[str] | None = None) -> bool:
+    """True when running in OAuth 2.1 + PKCE mode (--oauth / AUTH_MODE=oauth)."""
+    import sys
+
+    argv = sys.argv if argv is None else argv
+    if "--oauth" in argv:
+        return True
+    return os.environ.get(ENV_OAUTH_MODE, "").strip().lower() in {"oauth", "1", "true", "yes", "on"}
+
+
+def oauth_client_id() -> str:
+    return os.environ.get(ENV_OAUTH_CLIENT_ID, DEFAULT_OAUTH_CLIENT_ID)
+
+
+def oauth_scopes() -> str:
+    return DEFAULT_OAUTH_SCOPES
+
+
+def _oauth_base() -> str:
+    """OAuth endpoints live on the (allowlisted) platform base URL.
+
+    Reusing api_base() keeps the single B-4 allowlist authoritative and lets
+    offline tests point the whole OAuth flow at a loopback mock.
+    """
+    return api_base()
+
+
+def oauth_authorize_url() -> str:
+    return _oauth_base() + OAUTH_AUTHORIZE_PATH
+
+
+def oauth_token_url() -> str:
+    return _oauth_base() + OAUTH_TOKEN_PATH
+
+
+def oauth_introspect_url() -> str:
+    return _oauth_base() + OAUTH_INTROSPECT_PATH
+
+
 # --- Timeouts (PRD: single tool call timeout controllable, default <= 30s) ---
 ENV_REQUEST_TIMEOUT = "ZIXINOVA_REQUEST_TIMEOUT"
 ENV_HUMAN_TIMEOUT = "ZIXINOVA_HUMAN_TIMEOUT"

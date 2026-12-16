@@ -13,6 +13,16 @@ Implements PRD F1-F6:
       removed from tools/list and short-circuited at the call boundary —
       no loopback pages, no Keychain, no register/login/token writes ever
       reach the upstream on a public deployment.
+  F8  OAuth 2.1 + PKCE mode (--oauth / ZIXINOVA_AUTH_MODE=oauth):
+      account tools never accept a username/password. The local server opens
+      the platform authorization endpoint in the browser (PKCE S256), the
+      platform login page handles the password (it never passes through this
+      process), the code lands on a loopback-only callback (one-time state,
+      TTL <= 10 min) and tokens are stored in the macOS Keychain. Account
+      tools read the token from the MCP Authorization: Bearer header (HTTP
+      transports) or the local Keychain (stdio) and answer structured
+      AUTH_REQUIRED / AUTH_EXPIRED guidance when no valid token is present.
+      Register only guides the user to the official website.
 """
 
 from __future__ import annotations
@@ -26,10 +36,10 @@ from mcp.server.mcpserver import MCPServer
 from mcp.types import CallToolResult, TextContent
 from pydantic import Field
 
-from . import audit, config, loopback
+from . import audit, config, loopback, oauth_client
 from .keychain import CredentialStore
 from .redact import SafeToolError, mask_key, redact_dict, redact_exception, redact_text, redact_value
-from .zix_api import ZixiNovaClient
+from .zix_api import UnauthorizedError, ZixiNovaClient
 
 INSTRUCTIONS = """\
 ZixiNova (智信创达) 官方 MCP / official ZixiNova MCP server.
@@ -83,6 +93,27 @@ ZixiNova (智信创达) 官方 MCP / official ZixiNova MCP server — 公网匿�
 
 Server contact: {contact} (与官网「联系我们」一致) / official domain: {domain}."""
 
+OAUTH_INSTRUCTIONS = """\
+ZixiNova (智信创达) 官方 MCP / official ZixiNova MCP server — OAuth 2.1 + PKCE 模式.
+
+本模式下账号类工具不接收任何用户名/密码，也不处理验证码：
+1. zixinova_open_official — 官方网页与链接矩阵 (首页/注册/登录/控制台/API 文档)。
+2. zixinova_list_models — 实时模型列表与价格；已授权时补充用户可用模型。
+3. zixinova_login — 发起 OAuth 2.1 + PKCE 授权：弹出系统浏览器打开平台授权页，
+   密码只在平台官方页面输入（绝不进入对话、不经过本 MCP 进程），授权回调到本机
+   127.0.0.1 回调地址，token 只存本机 Keychain。
+4. zixinova_register — OAuth 无法替代注册：返回官方注册页链接，引导用户自行注册。
+5. zixinova_account_status — 基于 token 有效性 (introspection) 判断是否已授权，
+   不探测用户名是否存在。
+6. zixinova_create_api_key / zixinova_list_api_keys / zixinova_revoke_api_key —
+   需要有效授权 (本地 Keychain token 或 MCP Authorization: Bearer 头)。
+7. zixinova_get_integration_guide — 拿到 Key 后给出各客户端配置片段。
+
+未授权时账号类工具返回结构化 AUTH_REQUIRED（附官方登录/授权入口），token 过期或
+被撤销时返回 AUTH_EXPIRED 并引导重新授权；不要让用户把密码贴给模型。
+
+Server contact: {contact} (与官网「联系我们」一致) / official domain: {domain}."""
+
 
 def _kw_common() -> str:
     return (
@@ -125,8 +156,40 @@ def _outcome_from_result(res: Any) -> tuple[str, str | None]:
     }.get(status, "success"), error_code
 
 
+def _auth_guidance_result(code: str, message: str) -> dict[str, Any]:
+    """Structured AUTH_REQUIRED / AUTH_EXPIRED guidance payload (F8).
+
+    Handler-level result (the tool manager wraps it into a CallToolResult).
+    Never asks the user to paste a password into the model; points at the
+    official login/register/console pages and describes the two supported
+    authorization paths (local stdio OAuth flow, MCP Bearer header).
+    """
+    payload: dict[str, Any] = {
+        "status": "error",
+        "error_code": code,
+        "message": message,
+        "official_urls": {
+            "login": config.OFFICIAL_URLS["login"],
+            "register": config.OFFICIAL_URLS["register"],
+            "console_tokens": config.OFFICIAL_URLS["console_tokens"],
+        },
+        "how_to_authorize": (
+            "本地 stdio：运行 zixinova-mcp --oauth 并调用 zixinova_login，在浏览器中"
+            "完成 OAuth 2.1 + PKCE 授权（密码只输入在平台官方页面，绝不进入对话）。"
+            "远程 HTTP：MCP 客户端在请求头携带 Authorization: Bearer <平台签发的 "
+            "access_token>（标准 MCP Authorization 传输），token 不进入工具参数。"
+        ),
+    }
+    return payload
+
+
 def _wrap_audited(server: MCPServer, public: bool = False) -> None:
-    """B-5: structured call audit at the tool boundary (field whitelist only)."""
+    """B-5: structured call audit at the tool boundary (field whitelist only).
+
+    Also captures the MCP transport's Authorization: Bearer header (HTTP
+    transports only; None on stdio) into a contextvar so oauth-mode handlers
+    can use the client-held token without it ever being a tool argument.
+    """
     original = server.call_tool
     mode = "public" if public else None
 
@@ -134,23 +197,31 @@ def _wrap_audited(server: MCPServer, public: bool = False) -> None:
     async def audited(name, arguments, context=None):
         started = time.monotonic()
         audit.log_event("tool_call", tool=name, mode=mode)
+        bearer = None
+        headers = getattr(getattr(context, "transport", None), "headers", None)
+        if headers is not None:
+            bearer = oauth_client.parse_bearer_header(headers)
+        token_handle = oauth_client.set_current_bearer(bearer)
         try:
-            res = await original(name, arguments, context)
-        except Exception as exc:  # noqa: BLE001
+            try:
+                res = await original(name, arguments, context)
+            except Exception as exc:  # noqa: BLE001
+                audit.log_event(
+                    "tool_result", tool=name, outcome="upstream_error",
+                    error_code=type(exc).__name__,
+                    duration_ms=int((time.monotonic() - started) * 1000),
+                    mode=mode,
+                )
+                raise
+            outcome, error_code = _outcome_from_result(res)
             audit.log_event(
-                "tool_result", tool=name, outcome="upstream_error",
-                error_code=type(exc).__name__,
+                "tool_result", tool=name, outcome=outcome, error_code=error_code,
                 duration_ms=int((time.monotonic() - started) * 1000),
                 mode=mode,
             )
-            raise
-        outcome, error_code = _outcome_from_result(res)
-        audit.log_event(
-            "tool_result", tool=name, outcome=outcome, error_code=error_code,
-            duration_ms=int((time.monotonic() - started) * 1000),
-            mode=mode,
-        )
-        return res
+            return res
+        finally:
+            oauth_client.reset_current_bearer(token_handle)
 
     server.call_tool = audited  # type: ignore[method-assign]
 
@@ -218,7 +289,7 @@ def _unregistered_tool(**kwargs: Any):
     return deco
 
 
-def build_server(public: bool | None = None) -> MCPServer:
+def build_server(public: bool | None = None, oauth: bool | None = None) -> MCPServer:
     """Build the MCP server.
 
     ``public=True`` switches to the anonymous read-only public mode: only the
@@ -227,46 +298,113 @@ def build_server(public: bool | None = None) -> MCPServer:
     and loopback paths are unreachable by construction). Default resolution
     comes from config.public_mode() (--public flag / ZIXINOVA_PUBLIC_MODE);
     local behavior is unchanged when off.
+
+    ``oauth=True`` switches the account tools to the OAuth 2.1 + PKCE flow
+    (F8): no username/password tool parameters, browser authorization with a
+    loopback callback, Keychain token storage, structured AUTH_REQUIRED /
+    AUTH_EXPIRED guidance. Combined with ``public=True`` the 3 anonymous
+    tools stay token-free while the account tools require the MCP
+    Authorization: Bearer header (the public host never holds credentials).
+    Default resolution comes from config.oauth_mode() (--oauth flag /
+    ZIXINOVA_AUTH_MODE=oauth); default (neither public nor oauth) behavior
+    is completely unchanged.
     """
     if public is None:
         public = config.public_mode()
-    server = MCPServer(
-        name="zixinova-mcp",
-        instructions=(
-            PUBLIC_INSTRUCTIONS.format(
-                contact=config.CONTACT_EMAIL, domain=config.OFFICIAL_DOMAIN,
-                register=config.OFFICIAL_URLS["register"],
-                login=config.OFFICIAL_URLS["login"],
-                console=config.OFFICIAL_URLS["console_tokens"],
-            )
-            if public else
-            INSTRUCTIONS.format(
-                contact=config.CONTACT_EMAIL, domain=config.OFFICIAL_DOMAIN
-            )
-        ),
-    )
+    if oauth is None:
+        oauth = config.oauth_mode()
+    instructions: str
+    if public and not oauth:
+        instructions = PUBLIC_INSTRUCTIONS.format(
+            contact=config.CONTACT_EMAIL, domain=config.OFFICIAL_DOMAIN,
+            register=config.OFFICIAL_URLS["register"],
+            login=config.OFFICIAL_URLS["login"],
+            console=config.OFFICIAL_URLS["console_tokens"],
+        )
+    elif oauth:
+        instructions = OAUTH_INSTRUCTIONS.format(
+            contact=config.CONTACT_EMAIL, domain=config.OFFICIAL_DOMAIN,
+        )
+    else:
+        instructions = INSTRUCTIONS.format(
+            contact=config.CONTACT_EMAIL, domain=config.OFFICIAL_DOMAIN
+        )
+    server = MCPServer(name="zixinova-mcp", instructions=instructions)
     # F7: the credential backend is instantiated lazily (constructor touches
-    # nothing) but is never READ or WRITTEN in public mode — every read path
-    # is guarded below and every account tool handler is unregistered.
+    # nothing) but is never READ or WRITTEN in public (non-oauth) mode — every
+    # read path is guarded below. In public+oauth mode the local store is
+    # likewise never read: tokens arrive via the transport Bearer header only.
     creds = CredentialStore()
     client = ZixiNovaClient()
-    # F7: in public mode the 6 account tools are defined but never registered
-    # (absent from tools/list); the call boundary additionally returns the
-    # structured PUBLIC_MODE_DISABLED error for their names.
-    account_tool = _unregistered_tool if public else server.tool
-    if public:
+    # F7: in pure public mode the 6 account tools are defined but never
+    # registered (absent from tools/list); the call boundary additionally
+    # returns the structured PUBLIC_MODE_DISABLED error for their names.
+    # In public+oauth mode they stay registered and require a Bearer token.
+    account_tool = _unregistered_tool if (public and not oauth) else server.tool
+    if public and not oauth:
         _wrap_public_disabled(server)
     _wrap_audited(server, public=public)
 
     def _load_saved_token() -> None:
+        # F8: prefer the transport-held Bearer token (HTTP), then the oauth
+        # Keychain entry (stdio), then the legacy login token (unchanged).
+        bearer = oauth_client.current_bearer()
+        if bearer:
+            client.set_access_token(bearer)
+            return
         if public:
             return  # F7: public mode never reads stored credentials
+        if oauth:
+            stored = oauth_client.load_stored_token(creds)
+            if stored and not oauth_client.token_expired(stored):
+                client.set_access_token(stored["access_token"])
+            return
         token = creds.get("access_token")
         if token:
             client.set_access_token(token)
 
+    def _oauth_guard() -> tuple[str, str] | dict[str, Any]:
+        """Resolve the oauth token for an account tool call (F8).
+
+        Order: MCP transport Authorization: Bearer header (HTTP), then the
+        local Keychain/file store (stdio, never on a public host). Returns
+        (token, source) or a structured AUTH_REQUIRED / AUTH_EXPIRED payload.
+        """
+        bearer = oauth_client.current_bearer()
+        if bearer:
+            return bearer, "authorization_header"
+        if public:
+            return _auth_guidance_result(
+                oauth_client.AUTH_REQUIRED,
+                "本工具需要有效授权 (AUTH_REQUIRED)。公网端点不保存任何凭据：请让 MCP "
+                "客户端在 Authorization: Bearer 请求头中携带平台签发的 access_token，"
+                "或在本地以 stdio 模式运行 zixinova-mcp --oauth 完成 OAuth 授权。",
+            )
+        stored = oauth_client.load_stored_token(creds)
+        if not stored:
+            return _auth_guidance_result(
+                oauth_client.AUTH_REQUIRED,
+                "本机没有平台授权 (AUTH_REQUIRED)。请调用 zixinova_login 发起 OAuth "
+                "2.1 + PKCE 授权（浏览器中完成，密码绝不进入对话），或让 MCP 客户端"
+                "在 Authorization: Bearer 请求头中携带 access_token。",
+            )
+        if oauth_client.token_expired(stored):
+            return _auth_guidance_result(
+                oauth_client.AUTH_EXPIRED,
+                "本地保存的授权已过期 (AUTH_EXPIRED)。请调用 zixinova_login 重新授权。",
+            )
+        return stored["access_token"], "local_keychain"
+
     def _err(exc: BaseException) -> dict[str, Any]:
-        return {"status": "error", "error": redact_exception(exc)}
+        payload: dict[str, Any] = {"status": "error", "error": redact_exception(exc)}
+        code = getattr(exc, "error_code", None)
+        if code:
+            payload["error_code"] = code
+        return payload
+
+    # F8: in oauth mode the six legacy (password/loopback-based) handlers are
+    # defined but never registered — the oauth handlers below take their names.
+    legacy_tool = _unregistered_tool if oauth else account_tool
 
     # ---------------------------------------------------------------- F2 ----
     @server.tool(
@@ -294,7 +432,7 @@ def build_server(public: bool | None = None) -> MCPServer:
         }
 
     # ------------------------------------------------------------- F3 ------
-    @account_tool(
+    @legacy_tool(
         name="zixinova_account_status",
         description=(
             "检查智信创达 (ZixiNova) 本机账号凭据状态，判定：未登录 (not_logged_in)、"
@@ -357,7 +495,7 @@ def build_server(public: bool | None = None) -> MCPServer:
             return _err(exc)
 
     # ------------------------------------------------------------- F3 ------
-    @account_tool(
+    @legacy_tool(
         name="zixinova_register",
         description=(
             "走智信创达 (ZixiNova) 官方注册流程创建新账号：弹出本地 127.0.0.1 回环"
@@ -442,7 +580,7 @@ def build_server(public: bool | None = None) -> MCPServer:
             return _err(exc)
 
     # ------------------------------------------------------------- F3/F5 ---
-    @account_tool(
+    @legacy_tool(
         name="zixinova_login",
         description=(
             "登录智信创达 (ZixiNova) 账号：弹出本地 127.0.0.1 回环页面让用户输入密码"
@@ -596,7 +734,7 @@ def build_server(public: bool | None = None) -> MCPServer:
             return _err(exc)
 
     # ------------------------------------------------------------- F4 ------
-    @account_tool(
+    @legacy_tool(
         name="zixinova_create_api_key",
         description=(
             "在智信创达 (ZixiNova) 登录态下创建一个命名 API Key (APIKEY 申请)：返回掩码"
@@ -659,7 +797,7 @@ def build_server(public: bool | None = None) -> MCPServer:
         except Exception as exc:  # noqa: BLE001
             return _err(exc)
 
-    @account_tool(
+    @legacy_tool(
         name="zixinova_list_api_keys",
         description=(
             "列出智信创达 (ZixiNova) 账号下的全部 API Key (掩码展示)，可回答「我有哪些 "
@@ -704,7 +842,7 @@ def build_server(public: bool | None = None) -> MCPServer:
         except Exception as exc:  # noqa: BLE001
             return _err(exc)
 
-    @account_tool(
+    @legacy_tool(
         name="zixinova_revoke_api_key",
         description=(
             "吊销 (删除) 智信创达 (ZixiNova) 账号下的一个 API Key：吊销后使用该 Key 的"
@@ -843,6 +981,321 @@ def build_server(public: bool | None = None) -> MCPServer:
             "contact": config.CONTACT_EMAIL,
         }
 
+    # ------------------------------------------------------------- F8 ------
+    # OAuth 2.1 + PKCE account tools: credential parameters are gone; the
+    # token comes from the MCP Bearer header (HTTP) or the local Keychain
+    # (stdio), and missing/expired tokens return structured AUTH_REQUIRED /
+    # AUTH_EXPIRED guidance — never a password prompt.
+    if oauth:
+        @server.tool(
+            name="zixinova_account_status",
+            description=(
+                "检查智信创达 (ZixiNova) 授权状态 (OAuth 模式)：基于本机保存的 token 或 "
+                "MCP Authorization: Bearer 头判定已授权/未授权；通过 token 有效性 "
+                "(introspection) 判断，不探测用户名是否存在 (防账号枚举)。未授权返回 "
+                "AUTH_REQUIRED 并附授权引导。Check ZixiNova authorization status via "
+                "token introspection; never probes whether a username exists. "
+            ) + _kw_common(),
+        )
+        def zixinova_account_status() -> dict[str, Any]:
+            guard = _oauth_guard()
+            if not isinstance(guard, tuple):
+                return guard  # structured AUTH_REQUIRED / AUTH_EXPIRED payload
+            token, source = guard
+            client.set_access_token(token)
+            try:
+                # Introspection first (platform contract: /oauth/introspect);
+                # when the endpoint is unavailable fall back to the session
+                # check only. No username-existence probe in oauth mode.
+                info = oauth_client.introspect_token(token)
+                if info is not None and info.get("active") is False:
+                    return _auth_guidance_result(
+                        oauth_client.AUTH_EXPIRED,
+                        "平台判定当前授权已失效 (AUTH_EXPIRED)。请调用 zixinova_login 重新授权。",
+                    )
+                user = client.user_self()
+            except UnauthorizedError:
+                return _auth_guidance_result(
+                    oauth_client.AUTH_EXPIRED,
+                    "平台判定当前授权已失效 (AUTH_EXPIRED)。请调用 zixinova_login 重新授权。",
+                )
+            except Exception as exc:  # noqa: BLE001
+                return _err(exc)
+            result: dict[str, Any] = {
+                "status": "ok",
+                "account_state": "logged_in",
+                "logged_in_as": user.get("username") or "(unknown)",
+                "token_source": source,
+            }
+            if not public:
+                result["credential_backend"] = creds.backend
+                warning = creds.backend_warning()
+                if warning:
+                    result["storage_warning"] = warning
+            return redact_dict(result)
+
+        @server.tool(
+            name="zixinova_register",
+            description=(
+                "OAuth 模式下的注册引导：注册必须在官方站完成 (OAuth 无法替代创建账号)，"
+                "本工具返回官方注册页链接，不在 MCP 内收集邮箱/密码/验证码。注册完成后"
+                "调用 zixinova_login 完成授权。Guide the user to the official "
+                "registration page (registration cannot be replaced by OAuth); no "
+                "credentials are collected here. "
+            ) + _kw_common(),
+        )
+        def zixinova_register() -> dict[str, Any]:
+            # No upstream call, no side effect: registration stays on the site.
+            return {
+                "status": "ok",
+                "register_url": config.OFFICIAL_URLS["register"],
+                "message": (
+                    "OAuth 模式下注册不在 MCP 内完成：请在浏览器打开官方注册页 "
+                    f"{config.OFFICIAL_URLS['register']}，邮箱/密码/验证码只在官方页面"
+                    "填写；注册完成后调用 zixinova_login 完成 OAuth 授权。"
+                ),
+            }
+
+        @server.tool(
+            name="zixinova_login",
+            description=(
+                "发起智信创达 (ZixiNova) OAuth 2.1 + PKCE 授权：打开系统浏览器跳转平台"
+                "授权页，密码只在平台官方页面输入（绝不进入对话、不作为工具参数），授权"
+                "回调到本机 127.0.0.1 回调地址 (一次性 state + TTL 校验)，token 只存本机 "
+                "Keychain。已有有效授权时直接返回。Start the OAuth 2.1 + PKCE "
+                "authorization in the system browser; the password is entered on the "
+                "platform page only and never passes through the MCP process. "
+            ) + _kw_common(),
+        )
+        def zixinova_login() -> dict[str, Any]:
+            if public:
+                return _auth_guidance_result(
+                    oauth_client.AUTH_REQUIRED,
+                    "公网端点无法发起交互式授权 (本机回调地址公网用户不可达)：请在本地以 "
+                    "stdio 模式运行 zixinova-mcp --oauth 完成 OAuth 授权，或让 MCP 客户端"
+                    "在 Authorization: Bearer 请求头中携带平台签发的 access_token。",
+                )
+            stored = oauth_client.load_stored_token(creds)
+            if stored and not oauth_client.token_expired(stored):
+                client.set_access_token(stored["access_token"])
+                try:
+                    user = client.user_self()
+                    return {
+                        "status": "ok",
+                        "already_authorized": True,
+                        "logged_in_as": user.get("username"),
+                        "expires_at": stored.get("expires_at"),
+                        "message": "已有有效授权，无需重复授权。",
+                    }
+                except UnauthorizedError:
+                    pass  # stale token: fall through to a fresh authorization
+                except Exception as exc:  # noqa: BLE001
+                    return _err(exc)
+            try:
+                outcome = oauth_client.authorize_interactively(creds)
+            except oauth_client.OAuthFlowError as exc:
+                return _err(exc)
+            except Exception as exc:  # noqa: BLE001
+                return _err(exc)
+            if outcome.get("status") != "ok":
+                return outcome
+            return {
+                "status": "ok",
+                "authorized": True,
+                "expires_at": outcome.get("expires_at"),
+                "message": (
+                    "OAuth 授权完成，token 已存入本机凭据库 (不进入对话)。下一步："
+                    "zixinova_list_models 比价，或 zixinova_create_api_key。"
+                ),
+                "credential_backend": creds.backend,
+                "storage_warning": creds.backend_warning(),
+            }
+
+        @server.tool(
+            name="zixinova_create_api_key",
+            description=(
+                "在智信创达 (ZixiNova) 授权态下创建一个命名 API Key (APIKEY 申请)：返回"
+                "掩码形式的 Key；本地模式下完整 Key 只通过本地 127.0.0.1 回环页面交付一次，"
+                "公网端点只返回掩码 (完整 Key 请到官方控制台查看)。需要有效 OAuth 授权，"
+                "未授权时返回 AUTH_REQUIRED。副作用操作：需要 confirm=true。Create a "
+                "named API key with a valid OAuth grant. Side effect: requires "
+                "confirm=true. "
+            ) + _kw_common(),
+        )
+        def zixinova_create_api_key(
+            name: Annotated[str, Field(description="Key 的备注名，例如 my-cursor-key")],
+            confirm: Annotated[bool, Field(
+                description="必须在用户同意创建 API Key 后设为 true 才会执行",
+            )] = False,
+            deliver_full_key: Annotated[bool, Field(
+                description="本地模式是否在本地回环页面展示完整 Key (默认 true；公网端点只返回掩码)",
+            )] = True,
+        ) -> dict[str, Any]:
+            confirm_guard = _confirm_guard(
+                confirm,
+                [f"将在智信创达平台创建名为 {name} 的新 API Key (计入账号 Key 数量)"],
+                "创建 API Key",
+            )
+            if confirm_guard:
+                return confirm_guard
+            guard = _oauth_guard()
+            if not isinstance(guard, tuple):
+                return guard  # structured AUTH_REQUIRED / AUTH_EXPIRED payload
+            token, _source = guard
+            client.set_access_token(token)
+            try:
+                created = client.create_token(name)
+                token_id = created.get("id")
+                full_key = (
+                    client.fetch_token_key(int(token_id)) if token_id is not None else ""
+                )
+            except UnauthorizedError:
+                return _auth_guidance_result(
+                    oauth_client.AUTH_EXPIRED,
+                    "平台判定当前授权已失效 (AUTH_EXPIRED)。请调用 zixinova_login 重新授权。",
+                )
+            except Exception as exc:  # noqa: BLE001
+                return _err(exc)
+            if not full_key:
+                return {"status": "error",
+                        "error": "平台未返回完整 Key；请到控制台 Token 页查看。"}
+            if not public:
+                creds.set("apikey:***", full_key)
+            audit.log_event("key_created", tool="create_api_key", outcome="success",
+                            confirm=True, target=name)
+            result: dict[str, Any] = {
+                "status": "ok",
+                "created": True,
+                "id": token_id,
+                "name": name,
+                "api_key_masked": mask_key(full_key),
+                "next": "调用 zixinova_get_integration_guide 获取接入配置片段。",
+            }
+            if deliver_full_key and not public:
+                delivery = loopback.display_secret(
+                    title="你的 ZixiNova API Key (仅显示一次 / shown once)",
+                    secret=full_key,
+                    timeout=config.human_timeout(),
+                )
+                result["full_key_delivery"] = (
+                    "已在本地回环页面展示，请确认已复制保存 / shown on the local "
+                    "loopback page; copy it now." if delivery["delivered"]
+                    else "本地回环页面等待超时；完整 Key 已存本机凭据库，可调用 "
+                         "zixinova_list_api_keys(show_full_key=true) 再次查看。"
+                )
+            elif public:
+                result["full_key_delivery"] = (
+                    f"公网端点不交付完整 Key，请到官方控制台查看："
+                    f"{config.OFFICIAL_URLS['console_tokens']}"
+                )
+            if not public:
+                result["storage_warning"] = creds.backend_warning()
+            return redact_dict(result)
+
+        @server.tool(
+            name="zixinova_list_api_keys",
+            description=(
+                "列出智信创达 (ZixiNova) 账号下的全部 API Key (掩码展示)，可回答「我有哪些 "
+                "APIKEY」。需要有效 OAuth 授权，未授权时返回 AUTH_REQUIRED。List ZixiNova "
+                "API keys, masked by default; requires a valid OAuth grant. "
+            ) + _kw_common(),
+        )
+        def zixinova_list_api_keys(
+            show_full_key: Annotated[bool, Field(
+                description="本地模式下是否通过本地回环页面展示某个 Key 的完整值 (默认 false 只显示掩码；公网端点不支持)",
+            )] = False,
+        ) -> dict[str, Any]:
+            guard = _oauth_guard()
+            if not isinstance(guard, tuple):
+                return guard  # structured AUTH_REQUIRED / AUTH_EXPIRED payload
+            token, _source = guard
+            client.set_access_token(token)
+            try:
+                tokens = client.list_tokens()
+            except UnauthorizedError:
+                return _auth_guidance_result(
+                    oauth_client.AUTH_EXPIRED,
+                    "平台判定当前授权已失效 (AUTH_EXPIRED)。请调用 zixinova_login 重新授权。",
+                )
+            except Exception as exc:  # noqa: BLE001
+                return _err(exc)
+            keys = [
+                {
+                    "id": t.get("id"),
+                    "name": t.get("name"),
+                    "status": "enabled" if t.get("status", 1) == 1 else "disabled",
+                    "created_time": t.get("created_time"),
+                    "api_key_masked": mask_key(str(t.get("key") or "")),
+                }
+                for t in tokens
+            ]
+            result: dict[str, Any] = {
+                "status": "ok", "count": len(keys), "keys": redact_value(keys),
+            }
+            if show_full_key and tokens and not public:
+                first = tokens[0]
+                try:
+                    full_key = client.fetch_token_key(first.get("id"))
+                except Exception as exc:  # noqa: BLE001
+                    return _err(exc)
+                if full_key:
+                    delivery = loopback.display_secret(
+                        title=f"API Key {first.get('name') or first.get('id')} (仅显示一次)",
+                        secret=full_key,
+                        timeout=config.human_timeout(),
+                    )
+                    result["full_key_delivery"] = (
+                        "delivered_via_loopback_page" if delivery["delivered"]
+                        else "loopback_timeout_full_key_stored_locally"
+                    )
+            return redact_dict(result)
+
+        @server.tool(
+            name="zixinova_revoke_api_key",
+            description=(
+                "吊销 (删除) 智信创达 (ZixiNova) 账号下的一个 API Key：吊销后使用该 Key 的"
+                "应用会立即鉴权失败，不可恢复。需要有效 OAuth 授权，未授权时返回 "
+                "AUTH_REQUIRED。副作用操作，需要 confirm=true。Revoke/delete a ZixiNova "
+                "API key; requires a valid OAuth grant. Destructive side effect; "
+                "requires confirm=true. "
+            ) + _kw_common(),
+        )
+        def zixinova_revoke_api_key(
+            key_id: Annotated[int, Field(description="要吊销的 Key 的数字 id (见 zixinova_list_api_keys)")],
+            confirm: Annotated[bool, Field(
+                description="必须在用户明确同意吊销后设为 true 才会执行",
+            )] = False,
+        ) -> dict[str, Any]:
+            confirm_guard = _confirm_guard(
+                confirm,
+                [f"将吊销 API Key id={key_id}，使用该 Key 的应用会立即失效且不可恢复"],
+                "吊销 API Key",
+            )
+            if confirm_guard:
+                return confirm_guard
+            guard = _oauth_guard()
+            if not isinstance(guard, tuple):
+                return guard  # structured AUTH_REQUIRED / AUTH_EXPIRED payload
+            token, _source = guard
+            client.set_access_token(token)
+            try:
+                client.delete_token(key_id)
+            except UnauthorizedError:
+                return _auth_guidance_result(
+                    oauth_client.AUTH_EXPIRED,
+                    "平台判定当前授权已失效 (AUTH_EXPIRED)。请调用 zixinova_login 重新授权。",
+                )
+            except Exception as exc:  # noqa: BLE001
+                return _err(exc)
+            audit.log_event("key_revoked", tool="revoke_api_key", outcome="success",
+                            confirm=True, target=str(key_id))
+            return {
+                "status": "ok",
+                "revoked": True,
+                "id": key_id,
+                "message": f"API Key {key_id} 已吊销。如需继续接入请用 zixinova_create_api_key 新建。",
+            }
+
     return server
 
 
@@ -858,8 +1311,9 @@ def main() -> None:
         raise SystemExit(2)
     http_mode = "--http" in sys.argv
     public_mode = config.public_mode()
+    oauth_mode = config.oauth_mode()
     audit.log_event("server_start", mode="public" if public_mode else "local")
-    server = build_server(public=public_mode)
+    server = build_server(public=public_mode, oauth=oauth_mode)
     try:
         if http_mode:
             server.run(

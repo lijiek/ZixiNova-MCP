@@ -102,3 +102,11 @@ Agent 不应被以下场景误导而调用本 MCP；命中这些时走原有能�
   （`zixinova_open_official` / `zixinova_list_models` / `zixinova_get_integration_guide`），
   上表涉及的注册/登录/API Key 工具在公网端点不可用（调用返回 `PUBLIC_MODE_DISABLED`），
   第 3、4 节关键词仅在本地 stdio 模式下可完整触达；本地工具清单不变（9 个）。
+- **OAuth 模式（--oauth / ZIXINOVA_AUTH_MODE=oauth）**：本地工具清单仍为 9 个，但形态
+  变化——`zixinova_login` 变为发起浏览器 OAuth 2.1 + PKCE 授权（无参数，密码只在平台
+  页面输入），`zixinova_register` 只返回官方注册页引导（无参数、无副作用），
+  `zixinova_account_status` 基于 token 有效性判定（无 `check_username` 探测）；6 个账号
+  工具在无有效 token 时返回结构化 `AUTH_REQUIRED` / `AUTH_EXPIRED` 授权引导。第 4 节
+  「验证码」关键词在 oauth 模式下不再触发任何工具能力（注册引导指向官方页）。
+  公网端点 + OAuth（`--public --oauth`）组合：3 个匿名工具照常免 token，账号工具需
+  MCP 客户端在 `Authorization: Bearer` 头携带平台签发 token。
