@@ -203,6 +203,12 @@ class _MockPlatform:
         self.server.server_close()
 
 
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
 @pytest.fixture()
 def mock_platform(monkeypatch, tmp_path: Path):
     platform = _MockPlatform()
@@ -212,6 +218,8 @@ def mock_platform(monkeypatch, tmp_path: Path):
     monkeypatch.setenv("ZIXINOVA_OAUTH_CLIENT_ID", MOCK_CLIENT_ID)
     monkeypatch.setenv("ZIXINOVA_CRED_BACKEND", "file")
     monkeypatch.setenv("ZIXINOVA_CREDS_DIR", str(tmp_path / "creds"))
+    # deterministic callback port: never race the fixed production default
+    monkeypatch.setenv("ZIXINOVA_OAUTH_CALLBACK_PORT", str(_free_port()))
     monkeypatch.delenv("ZIXINOVA_PUBLIC_MODE", raising=False)
     monkeypatch.delenv("ZIXINOVA_OAUTH_MODE", raising=False)
     try:

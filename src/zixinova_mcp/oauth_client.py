@@ -242,16 +242,30 @@ def _make_callback_handler(state: _CallbackState, expected_state: str,
 
 
 def start_callback_server(expected_state: str, ttl: float,
-                          port: int = 0) -> tuple[ThreadingHTTPServer, str, _CallbackState]:
-    """Bind 127.0.0.1:<ephemeral port> and serve; return (server, redirect_uri, state).
+                          port: int | None = None) -> tuple[ThreadingHTTPServer, str, _CallbackState]:
+    """Bind 127.0.0.1 and serve; return (server, redirect_uri, state).
 
-    The serving thread is a daemon and is stopped by :func:`wait_for_callback`
-    (or manually via ``server.shutdown()`` in tests that drive the socket).
+    Default port is the FIXED config callback port: the platform whitelists
+    redirect_uri exactly, so the redirect URI must be stable
+    (http://127.0.0.1:8642/oauth/callback by default, env-overridable).
+    Tests may pass ``port=0`` for an ephemeral port. The serving thread is a
+    daemon and is stopped by :func:`wait_for_callback` (or manually via
+    ``server.shutdown()`` in tests that drive the socket).
     """
     loopback._ensure_local_mode()  # fail closed: never on a public host
     state = _CallbackState()
     handler = _make_callback_handler(state, expected_state, time.monotonic() + ttl)
-    server = ThreadingHTTPServer((config.OAUTH_CALLBACK_HOST, port), handler)
+    try:
+        server = ThreadingHTTPServer(
+            (config.OAUTH_CALLBACK_HOST,
+             config.oauth_callback_port() if port is None else port),
+            handler)
+    except OSError as exc:
+        raise OAuthFlowError(
+            f"本机回调端口 {config.DEFAULT_OAUTH_CALLBACK_PORT} 被占用，无法发起授权；"
+            f"请释放该端口或设置 {config.ENV_OAUTH_CALLBACK_PORT} 后重试 "
+            f"(callback port unavailable: {type(exc).__name__}).",
+            error_code=AUTH_FAILED) from None
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
     host, bound = server.server_address[:2]

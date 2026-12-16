@@ -63,6 +63,8 @@ def _payload(res) -> dict:
 def _clean_env(monkeypatch, tmp_path: Path):
     monkeypatch.setenv("ZIXINOVA_CRED_BACKEND", "file")
     monkeypatch.setenv("ZIXINOVA_CREDS_DIR", str(tmp_path / "creds"))
+    # never touch the fixed production callback port from unit tests
+    monkeypatch.setenv(config.ENV_OAUTH_CALLBACK_PORT, "0")
     monkeypatch.delenv(config.ENV_PUBLIC_MODE, raising=False)
     monkeypatch.delenv(config.ENV_OAUTH_MODE, raising=False)
     monkeypatch.delenv(config.ENV_OAUTH_CLIENT_ID, raising=False)
@@ -346,7 +348,7 @@ def test_pkce_pair_s256_and_entropy():
 
 def test_callback_state_mismatch_rejected():
     server, redirect_uri, state = oauth_client.start_callback_server(
-        "expected-state", ttl=60.0)
+        "expected-state", ttl=60.0, port=0)
     try:
         port = urllib.parse.urlparse(redirect_uri).port
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
@@ -363,7 +365,7 @@ def test_callback_state_mismatch_rejected():
 
 def test_callback_wrong_host_rejected():
     server, redirect_uri, state = oauth_client.start_callback_server(
-        "expected-state", ttl=60.0)
+        "expected-state", ttl=60.0, port=0)
     try:
         port = urllib.parse.urlparse(redirect_uri).port
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
@@ -379,7 +381,7 @@ def test_callback_wrong_host_rejected():
 
 def test_callback_happy_path_then_replay_rejected():
     server, redirect_uri, state = oauth_client.start_callback_server(
-        "expected-state", ttl=60.0)
+        "expected-state", ttl=60.0, port=0)
     try:
         port = urllib.parse.urlparse(redirect_uri).port
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
@@ -398,7 +400,7 @@ def test_callback_happy_path_then_replay_rejected():
 
 def test_callback_unknown_path_404():
     server, redirect_uri, state = oauth_client.start_callback_server(
-        "expected-state", ttl=60.0)
+        "expected-state", ttl=60.0, port=0)
     try:
         port = urllib.parse.urlparse(redirect_uri).port
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
@@ -419,6 +421,32 @@ def test_authorize_url_contains_pkce_params(monkeypatch):
     for fragment in ("response_type=code", "client_id=test-client", "state=st",
                      "code_challenge=ch", "code_challenge_method=S256"):
         assert fragment in url, fragment
+    # platform contract (msg_0292c16b1eca): the three scope names
+    import urllib.parse as _up
+    query = _up.parse_qs(_up.urlparse(url).query)
+    assert query["scope"][0].split() == ["mcp:read", "account:read", "account:write"]
+
+
+def test_default_callback_port_is_fixed_for_exact_redirect_whitelist():
+    # platform contract (msg_0292c16b1eca): redirect_uri is an exact whitelist,
+    # so the loopback callback must be a stable port by default.
+    import os
+    saved = os.environ.pop(config.ENV_OAUTH_CALLBACK_PORT, None)
+    try:
+        assert config.DEFAULT_OAUTH_CALLBACK_PORT == 8642
+        assert config.oauth_callback_port() == 8642
+        server, redirect_uri, state = oauth_client.start_callback_server(
+            "s", ttl=5.0)
+        try:
+            assert redirect_uri == (
+                f"http://127.0.0.1:{config.DEFAULT_OAUTH_CALLBACK_PORT}"
+                f"{config.OAUTH_CALLBACK_PATH}")
+        finally:
+            server.shutdown()
+            server.server_close()
+    finally:
+        if saved is not None:
+            os.environ[config.ENV_OAUTH_CALLBACK_PORT] = saved
 
 
 def test_authorize_interactively_fails_closed_in_public_mode(monkeypatch):

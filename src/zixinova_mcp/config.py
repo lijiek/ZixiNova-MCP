@@ -124,18 +124,33 @@ def public_mode(argv: list[str] | None = None) -> bool:
 # Do not scatter new OAuth endpoints elsewhere.
 ENV_OAUTH_MODE = "ZIXINOVA_AUTH_MODE"
 ENV_OAUTH_CLIENT_ID = "ZIXINOVA_OAUTH_CLIENT_ID"
-# TODO(platform-contract): confirm the registered client_id and scope names
-# with the platform worker (item 70, branch feat/oauth21-mcp-authz).
+# Platform contract (coordinator msg_0292c16b1eca, 2026-12-16): scopes are
+# mcp:read / account:read / account:write; tokens are opaque and validated
+# via introspection; authorization codes are one-time, TTL <= 300s; only
+# S256 is accepted (plain rejected); redirect_uri is an EXACT whitelist.
+# Still TODO(platform-contract): the registered client_id, token/introspect
+# response field names, introspect auth (see docs/PLATFORM-CONTRACT.md).
 DEFAULT_OAUTH_CLIENT_ID = "zixinova-mcp"
-DEFAULT_OAUTH_SCOPES = "openid profile api_keys"
+DEFAULT_OAUTH_SCOPES = "mcp:read account:read account:write"
 OAUTH_AUTHORIZE_PATH = "/oauth/authorize"    # TODO(platform-contract)
 OAUTH_TOKEN_PATH = "/oauth/token"            # TODO(platform-contract)
 OAUTH_INTROSPECT_PATH = "/oauth/introspect"  # TODO(platform-contract)
 OAUTH_CALLBACK_PATH = "/oauth/callback"
+# The platform whitelists redirect_uri EXACTLY, so the callback uses a fixed
+# loopback port (override with ZIXINOVA_OAUTH_CALLBACK_PORT if taken).
+OAUTH_CALLBACK_HOST = "127.0.0.1"
+ENV_OAUTH_CALLBACK_PORT = "ZIXINOVA_OAUTH_CALLBACK_PORT"
+DEFAULT_OAUTH_CALLBACK_PORT = 8642
 # B-1 analogue: the authorization state (and therefore the callback server)
 # must live at most 10 minutes (one authorization attempt).
 OAUTH_STATE_TTL = 600.0
-OAUTH_CALLBACK_HOST = "127.0.0.1"
+
+
+def oauth_callback_port() -> int:
+    try:
+        return int(os.environ.get(ENV_OAUTH_CALLBACK_PORT, DEFAULT_OAUTH_CALLBACK_PORT))
+    except ValueError:
+        return DEFAULT_OAUTH_CALLBACK_PORT
 
 
 def oauth_mode(argv: list[str] | None = None) -> bool:

@@ -130,6 +130,7 @@ ZIXINOVA_AUTH_MODE=oauth uv run zixinova-mcp --http --public
 | `ZIXINOVA_PUBLIC_MODE` | 关闭 | 设为 `1` 或加 `--public` 参数：公网匿名只读模式（3 个白名单工具，禁用全部账号/凭据路径） |
 | `ZIXINOVA_AUTH_MODE` | 关闭 | 设为 `oauth` 或加 `--oauth` 参数：OAuth 2.1 + PKCE 授权模式（账号工具不收密码，token 走 Keychain / Bearer 头） |
 | `ZIXINOVA_OAUTH_CLIENT_ID` | `zixinova-mcp` | OAuth client_id（待平台契约确认） |
+| `ZIXINOVA_OAUTH_CALLBACK_PORT` | `8642` | OAuth 回环回调固定端口（redirect_uri 为精确白名单值 `http://127.0.0.1:8642/oauth/callback`，平台侧需加白） |
 
 远程托管（与 zixinova.com 同域 `/mcp`）需 Owner 批准后由 DevOps 执行，当前 MVP 以 stdio + 本地/自托管 HTTP 为主。
 
