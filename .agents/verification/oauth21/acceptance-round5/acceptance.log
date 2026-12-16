@@ -1,0 +1,18 @@
+runner: uv run --with pytest pytest
+=== round 1/2 ===
+/Users/jienl/orca/workspaces/ZixiNova-MCP/redhorse/.venv/lib/python3.11/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+.......................s..............                                   [100%]
+37 passed, 1 skipped in 76.88s (0:01:16)
+=== round 2/2 (idempotency check) ===
+/Users/jienl/orca/workspaces/ZixiNova-MCP/redhorse/.venv/lib/python3.11/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+.......................s..............                                   [100%]
+37 passed, 1 skipped in 78.11s (0:01:18)
+IDEMPOTENCY OK: 38 tests identical across 2 rounds (pass=37, fail=0, skip=1)
+round-1 exit=0 round-2 exit=0
+ACCEPTANCE: PASS (suite green and idempotent; artifacts in /Users/jienl/orca/workspaces/ZixiNova-MCP/redhorse/tests/qa/.last-run/)

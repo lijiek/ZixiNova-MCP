@@ -3,7 +3,7 @@
 - 仓库：`ZixiNova-MCP`
 - 依据：`docs/PRD.md`（F1–F8 + 验收标准 Done means）
 - 配套矩阵：`docs/acceptance-matrix.md`
-- 状态：v1.4（QA worker 编制；main @f7a1808 基线（含 public mode 06b2133 匿名只读公网模式、品牌素材 a23093d、生产部署文档 f7a1808），2026-12-16 完成全量实跑：37 Pass / 1 Skip / 0 XFail / 0 Fail，两轮幂等 exit=0/0；全量 `uv run pytest -q` 为 105 passed / 1 skipped / 0 failed；明细见 acceptance-matrix.md「实测执行记录（第四轮，main @f7a1808）」）
+- 状态：v1.5（QA worker 编制；OAuth2 受保护资源改造基线 @e133bf3（含 c7021a4「MCP oauth 模式改调 /api/oauth2/account* 受保护资源端点」与 e133bf3「QA-27 合成 key 前缀修复」），2026-12-16 完成全量实跑：37 Pass / 1 Skip / 0 XFail / 0 Fail，两轮幂等 exit=0/0；全量 `uv run pytest -q` 为 149 passed / 1 skipped / 0 failed；明细见 acceptance-matrix.md「实测执行记录（第五轮，OAuth2 受保护资源改造基线 @e133bf3）」；OAuth 专项证据见 verification.md §20）
 
 ## 1. 测试范围（Scope）
 

@@ -1,9 +1,9 @@
-# ZixiNova MCP 验收矩阵（Acceptance Matrix v1.3）
+# ZixiNova MCP 验收矩阵（Acceptance Matrix v1.4）
 
 - 依据：`docs/PRD.md` F1–F8 与「验收标准（Done means）」；方法与门禁详见 `docs/test-plan.md`。
 - 级别：Must=发布前必须全绿；Should=可限期修复/带缺陷发布；Could=可带「待补」发布。
 - 状态口径：`Pass` / `Fail` / `XFail(已知缺陷)` / `Skip(原因)` / `待执行(依赖)`。
-- 最近一次真实运行：2026-12-16，main @ f7a1808（含 public mode 06b2133「匿名只读公网模式」、品牌素材 a23093d、生产部署文档 f7a1808），命令 `bash tests/qa/run_acceptance.sh`。结果：**38 项 = 37 Pass + 1 Skip + 0 XFail + 0 Fail，两轮完全一致（幂等，exit=0/0）**。明细见文末「实测执行记录（第四轮，main @f7a1808）」。
+- 最近一次真实运行：2026-12-16，OAuth2 受保护资源改造基线（分支 `Orca/redhorse` @ e133bf3；含 c7021a4「MCP oauth 模式改调 /api/oauth2/account* 受保护资源端点」与 e133bf3「QA-27 合成 key 前缀修复」），命令 `bash tests/qa/run_acceptance.sh`。结果：**38 项 = 37 Pass + 1 Skip + 0 XFail + 0 Fail，两轮完全一致（幂等，exit=0/0）**；全量 `uv run pytest -q` = **149 passed / 1 skipped / 0 failed**。明细见文末「实测执行记录（第五轮，OAuth2 改造基线 @e133bf3）」。
 
 | 编号 | 需求项 (PRD F#/验收条款) | 测试方法 | 判定标准 | 级别 | 证据 | 状态 |
 |---|---|---|---|---|---|---|
@@ -122,6 +122,42 @@ ACCEPTANCE: PASS
 - QA-11：人工路由抽验（需真实客户端环境，长期遗留项）。
 
 ---
+
+## 实测执行记录（第五轮，OAuth2 受保护资源改造基线 @e133bf3，2026-12-16）
+
+### 背景与基线
+
+基线在第四轮（main @f7a1808）后合入两个 commit：**c7021a4**（MCP oauth 模式账号工具改调平台 OAuth 2.1 受保护资源端点 `/api/oauth2/account*`，introspect 从工具路径移除，401/403/400/404 平台错误映射为结构化 AUTH_EXPIRED / INSUFFICIENT_SCOPE / KEY_LIMIT_EXCEEDED / KEY_NOT_FOUND，完整 key 仅创建响应返回一次且本地模式只经回环页交付、公网只回掩码；新增 tests/unit/test_oauth_account_endpoints.py 11 项 + test_oauth_mode.py 扩至 30 项 + 集成 mock 平台改为对 oat_ 在仪表盘链上强制 401）与 **e133bf3**（QA-27 修复：test_oauth_mode.py / test_oauth_account_endpoints.py 中 3 处假 key 字面量改为仓库合成前缀 `sk-zxtest-...`，扫描门禁白名单/pattern 未动）。
+
+QA-27 的回归闭环：QA 扫描 `test_repo_no_real_credentials` 曾在 OAuth 合入后失败（假 key 字面量长得像真 key），由 c7021a4 引入、e133bf3 修复，本轮实跑通过——安全门禁有效且未放宽。
+
+### 执行命令与环境
+
+- 执行命令：`bash tests/qa/run_acceptance.sh`（两轮 + stdlib 幂等比对；日志与 junit 证据：`.agents/verification/oauth21/acceptance-round5/acceptance.log`、`tests/qa/.last-run/run1.xml`、`run2.xml`）。
+- 全量 pytest（含 tests/qa）：`uv run pytest -q` → **149 passed, 1 skipped, 0 failed**（150 收集 = unit/integration/contract 112 项 + tests/qa 38 项；OAuth 专项 44 项，证据 `.agents/verification/oauth21/oauth21-tests-verbose.log`，详见 docs/verification.md §20）。
+- 运行环境：macOS 14.8.9 arm64，Python 3.11（uv venv），mcp 2.3.0；上游全部指向本地 mock，零生产调用；凭据库为一次性临时目录（file 后端），未触碰真实 Keychain。
+
+### 真实输出摘要
+
+```
+37 passed, 1 skipped in 76.88s (0:01:16)   # round 1
+37 passed, 1 skipped in 78.11s (0:01:18)   # round 2
+IDEMPOTENCY OK: 38 tests identical across 2 rounds (pass=37, fail=0, skip=1)
+round-1 exit=0 round-2 exit=0
+ACCEPTANCE: PASS
+```
+
+### 汇总数字
+
+**38 条矩阵条目；37 Pass / 0 Fail / 1 Skip / 0 XFail**；两轮逐项一致，exit=0/0，ACCEPTANCE: PASS。与第四轮（main @f7a1808）相比矩阵数字零变化：OAuth 模式改造只影响 oauth 模式路径（QA 套件全部运行在默认本地模式），默认模式行为经新增专项测试确认零变化。
+
+### 失败/未通过项清单
+
+无 Fail、无 XFail；唯一 Skip 仍为 QA-14（不适用，静态项由 test_marketplace_assets 覆盖并 Pass）。注：unit 层 `test_default_callback_port_is_fixed_for_exact_redirect_whitelist` 在验收窗口内曾因并发平台侧 worker 占用 127.0.0.1:8642 短暂 skip，平台 worker 退出后复跑已真实通过（详见 docs/verification.md §20.5），不属于矩阵口径内的 Skip。
+
+### 遗留待办
+
+- QA-11：人工路由抽验（需真实客户端环境，长期遗留项）。
 
 ## 历史记录
 

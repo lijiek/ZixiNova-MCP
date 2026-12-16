@@ -360,3 +360,77 @@ notAfter=Feb  3 10:38:22 2027 GMT      # Let's Encrypt，TLSv1.2/1.3
 公网端点为匿名只读：**任何用户凭据不经公网服务器**（register/login/Key 类工具在
 call 边界短路，回环页面与 Keychain 代码路径不可达），与 §18 本地证据及
 `docs/DEPLOYMENT.md` §5 生产记录一致。
+
+## 20. OAuth 2.1 模式实测（账号工具走 /api/oauth2/account* 受保护资源端点）
+
+日期：2026-12-16；commit 基线：`c7021a4`（OAuth2 受保护资源改造）+ `e133bf3`
+（QA-27 合成 key 前缀修复）。平台契约：**已确认**（TokenNexus 分支
+`feat/oauth21-mcp-authz`），结论见 `docs/PLATFORM-CONTRACT.md`。
+
+### 20.1 证据来源（真实 pytest 运行，全程 mock 平台、零真实账号/token）
+
+```
+$ uv run pytest tests/unit/test_oauth_mode.py \
+      tests/unit/test_oauth_account_endpoints.py \
+      tests/integration/test_oauth_transport.py \
+      tests/qa/test_security_no_leak.py -v
+50 passed in 31.39s        # 44 项 OAuth 相关 + 6 项密钥扫描门禁
+$ uv run pytest tests/unit tests/contract tests/integration -q
+112 passed in 56.73s
+$ uv run pytest -q
+149 passed, 1 skipped in 135.34s   # 唯一 skip 见 §20.5
+```
+
+完整 verbose 输出：`.agents/verification/oauth21/oauth21-tests-verbose.log`；
+全量输出：`.agents/verification/oauth21/full-pytest.log`；QA 验收双跑：
+`.agents/verification/oauth21/acceptance-round5/acceptance.log`。
+
+### 20.2 oauth 模式账号工具打 `/api/oauth2/account*`（URL/方法/Bearer 头逐条断言）
+
+`tests/unit/test_oauth_account_endpoints.py`（11 项）在真实回环 mock 平台上断言：
+
+| 工具 | 平台调用（实测断言） |
+|---|---|
+| `zixinova_account_status` | `GET /api/oauth2/account`，query 为空（无分页参数），`Authorization: Bearer <oat_>` 且 **无 `New-Api-User` 头**，上游调用恰好 1 次 |
+| `zixinova_list_api_keys` | `GET /api/oauth2/account`（取 `api_keys` 数组，掩码用平台 `masked_key`） |
+| `zixinova_create_api_key` | `POST /api/oauth2/account/keys`，JSON body 恰为 `{"name":"mcp-created","expired_time":-1}`，Bearer 头、无 New-Api-User |
+| `zixinova_revoke_api_key` | `DELETE /api/oauth2/account/keys/:id` |
+
+集成级（`test_oauth_transport.py::test_oauth_flow_end_to_end_against_mock_platform`）：
+浏览器模拟授权 → 302 回调 → PKCE 兑换 → Keychain 存储后，账号工具经真实 MCPServer
+调用边界工作，且断言 mock 平台**从未收到** `/api/token*`、`/api/user/self` 请求
+（仪表盘链对 oat_ 必然 401，MCP 不再调用），**从未收到** `POST /oauth/introspect`。
+
+### 20.3 平台错误映射（逐条实测）
+
+- 401 `{"error":"invalid_token"}` → `AUTH_EXPIRED`（引导 zixinova_login 重新授权）；
+- 403 `{"error":"insufficient_scope"}` → `INSUFFICIENT_SCOPE` +
+  `required_scope`（`account:read`/`account:write` 按工具映射）；
+- 400 `{"error":"limit_exceeded"}` → `KEY_LIMIT_EXCEEDED`（错误文案含官方控制台
+  链接与「清理」提示）；
+- 404 `{"error":"not_found"}` → `KEY_NOT_FOUND`；
+- 400 `{"error":"invalid_request"}` / 本地 name 校验（1-50 字符）→ `INVALID_REQUEST`
+  （name 超长时**零上游请求**）。
+
+### 20.4 完整 Key 交付与 introspect 移除
+
+- 创建响应（201）里的完整 `sk-` key：本地 stdio 模式仅经 127.0.0.1 回环页面交付
+  一次（测试断言 `delivered == [FULL_KEY]` 且完整 key 不在任何工具返回里）；公网
+  端点（public+oauth）只返回掩码，断言 `loopback.display_secret` 在公网模式被调用
+  即失败（fail-closed）；列举响应永远只有平台侧 `masked_key`（`sk-****abcd`）。
+- `oauth_client.introspect_token` 函数保留但**任何工具路径不再调用**（源码级断言
+  `inspect.getsource(server)` 不含 `introspect_token` + 运行时 monkeypatch 陷阱
+  双重验证），避免因缺 `OAUTH21_INTROSPECTION_SECRET` 误报 AUTH_EXPIRED。
+- 默认（非 oauth）模式零变化：新增
+  `test_default_mode_still_uses_legacy_dashboard_endpoints` 逐条断言 legacy 工具
+  仍打 `GET /api/user/self`、`GET /api/token/`（含 `?p=1&size=100` 查询串）、
+  `POST /api/token/`、`POST /api/token/:id/key`、`DELETE /api/token/:id`，且
+  oauth2 客户端方法全程不可达。
+
+### 20.5 已知环境性 Skip（非代码问题）
+
+`test_default_callback_port_is_fixed_for_exact_redirect_whitelist`（固定回调端口
+8642 活绑定检查）：验收窗口内曾因并发平台侧 worker 的 `/tmp/oauth8642_listener.py`
+进程占用 127.0.0.1:8642 而 skip（常量断言保留，仅活绑定部分 skip）。**平台 worker
+结束后该监听进程已自行退出**（复验 `lsof -iTCP:8642 -sTCP:LISTEN` 为空，测试随后
+真实通过：`112 passed`）。测试语义未放宽。
