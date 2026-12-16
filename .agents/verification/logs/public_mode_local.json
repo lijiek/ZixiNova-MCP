@@ -1,0 +1,93 @@
+Tool zixinova_account_status not listed by server, cannot validate any structured content
+Tool zixinova_register not listed by server, cannot validate any structured content
+Tool zixinova_login not listed by server, cannot validate any structured content
+Tool zixinova_create_api_key not listed by server, cannot validate any structured content
+Tool zixinova_list_api_keys not listed by server, cannot validate any structured content
+Tool zixinova_revoke_api_key not listed by server, cannot validate any structured content
+Tool zixinova_account_status not listed by server, cannot validate any structured content
+Tool zixinova_register not listed by server, cannot validate any structured content
+Tool zixinova_login not listed by server, cannot validate any structured content
+Tool zixinova_create_api_key not listed by server, cannot validate any structured content
+Tool zixinova_list_api_keys not listed by server, cannot validate any structured content
+Tool zixinova_revoke_api_key not listed by server, cannot validate any structured content
+{
+ "stdio:server_name": "zixinova-mcp",
+ "stdio:tools_list": [
+  "zixinova_open_official",
+  "zixinova_list_models",
+  "zixinova_get_integration_guide"
+ ],
+ "stdio:disabled_calls": {
+  "zixinova_account_status": {
+   "status": "error",
+   "code": "PUBLIC_MODE_DISABLED",
+   "structured": true
+  },
+  "zixinova_register": {
+   "status": "error",
+   "code": "PUBLIC_MODE_DISABLED",
+   "structured": true
+  },
+  "zixinova_login": {
+   "status": "error",
+   "code": "PUBLIC_MODE_DISABLED",
+   "structured": true
+  },
+  "zixinova_create_api_key": {
+   "status": "error",
+   "code": "PUBLIC_MODE_DISABLED",
+   "structured": true
+  },
+  "zixinova_list_api_keys": {
+   "status": "error",
+   "code": "PUBLIC_MODE_DISABLED",
+   "structured": true
+  },
+  "zixinova_revoke_api_key": {
+   "status": "error",
+   "code": "PUBLIC_MODE_DISABLED",
+   "structured": true
+  }
+ },
+ "stdio:creds_dir_created": false,
+ "stdio:audit_all_mode_public": true,
+ "stdio:audit_no_credential_fields": true,
+ "http:tools_list": [
+  "zixinova_open_official",
+  "zixinova_list_models",
+  "zixinova_get_integration_guide"
+ ],
+ "http:disabled_calls": {
+  "zixinova_account_status": {
+   "status": "error",
+   "code": "PUBLIC_MODE_DISABLED",
+   "structured": true
+  },
+  "zixinova_register": {
+   "status": "error",
+   "code": "PUBLIC_MODE_DISABLED",
+   "structured": true
+  },
+  "zixinova_login": {
+   "status": "error",
+   "code": "PUBLIC_MODE_DISABLED",
+   "structured": true
+  },
+  "zixinova_create_api_key": {
+   "status": "error",
+   "code": "PUBLIC_MODE_DISABLED",
+   "structured": true
+  },
+  "zixinova_list_api_keys": {
+   "status": "error",
+   "code": "PUBLIC_MODE_DISABLED",
+   "structured": true
+  },
+  "zixinova_revoke_api_key": {
+   "status": "error",
+   "code": "PUBLIC_MODE_DISABLED",
+   "structured": true
+  }
+ }
+}
+PROBE OK: public mode verified locally (stdio + http)

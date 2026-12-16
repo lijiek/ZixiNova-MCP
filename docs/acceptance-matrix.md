@@ -3,7 +3,7 @@
 - 依据：`docs/PRD.md` F1–F8 与「验收标准（Done means）」；方法与门禁详见 `docs/test-plan.md`。
 - 级别：Must=发布前必须全绿；Should=可限期修复/带缺陷发布；Could=可带「待补」发布。
 - 状态口径：`Pass` / `Fail` / `XFail(已知缺陷)` / `Skip(原因)` / `待执行(依赖)`。
-- 最近一次真实运行：2026-12-15，main @ 8ceb013（含 zix-contract e875f06「GET /api/verification 生产契约」修复），命令 `bash tests/qa/run_acceptance.sh`。结果：**38 项 = 37 Pass + 1 Skip + 0 XFail + 0 Fail，两轮完全一致（幂等，exit=0/0）**。明细见文末「实测执行记录（第三轮，main @8ceb013）」。
+- 最近一次真实运行：2026-12-16，main @ f7a1808（含 public mode 06b2133「匿名只读公网模式」、品牌素材 a23093d、生产部署文档 f7a1808），命令 `bash tests/qa/run_acceptance.sh`。结果：**38 项 = 37 Pass + 1 Skip + 0 XFail + 0 Fail，两轮完全一致（幂等，exit=0/0）**。明细见文末「实测执行记录（第四轮，main @f7a1808）」。
 
 | 编号 | 需求项 (PRD F#/验收条款) | 测试方法 | 判定标准 | 级别 | 证据 | 状态 |
 |---|---|---|---|---|---|---|
@@ -80,6 +80,42 @@ ACCEPTANCE: PASS
 | QA-14（Skip） | 工具运行时不输出第三方市场链接（符合 F2「市场页仅作安装方式」设计），自动化分支不适用 | — | — | 静态核验由 test_marketplace_assets 覆盖并 Pass；无需修复 |
 
 无 Fail、无 XFail。本轮唯一脚本侧改动：移除 QA-38 的 `pytest.mark.xfail` 装饰器（缺陷已由 zix-contract e875f06 修复，xpassed 标记失效），断言原样保留。
+
+### 遗留待办
+
+- QA-11：人工路由抽验（需真实客户端环境，长期遗留项）。
+
+---
+
+## 实测执行记录（第四轮，main @f7a1808，2026-12-16）
+
+### 背景与基线
+
+main 在第三轮基线后又合入三项：**06b2133**（public mode 匿名只读模式：`ZIXINOVA_PUBLIC_MODE=1` / `--public`，tools/list 仅 3 工具，6 个账号工具返回 `PUBLIC_MODE_DISABLED`，新增 tests/unit/test_public_mode.py 与 tests/integration/test_transports.py 用例）、**a23093d**（品牌素材 assets/brand/ + docs/marketplace/）、**f7a1808**（docs/DEPLOYMENT.md + ops/nginx-api-mcp.conf 修正）。本基线 **main @ f7a1808** 上全量复跑，QA-14 仍为唯一 Skip（不适用），QA-31/32（marketplace 素材）随 a23093d 继续实跑通过。
+
+### 执行命令与环境
+
+- 执行命令：`bash tests/qa/run_acceptance.sh`（两轮 + stdlib 幂等比对；junit 证据 `tests/qa/.last-run/run1.xml`、`run2.xml`）。
+- 全量 pytest（含 tests/qa）：`uv run pytest -q` → **105 passed, 1 skipped, 0 failed**（106 收集 = unit/integration/contract 68 项 + tests/qa 38 项；public mode 专属 16 项，含 tests/unit/test_public_mode.py 与 tests/integration/test_transports.py）。
+- 运行环境：macOS 14.8.9 arm64，Python 3.11，mcp 2.3.0；上游全部指向本地 mock，零生产调用；凭据库为一次性临时目录（file 后端），未触碰真实 Keychain。
+
+### 真实输出摘要
+
+```
+37 passed, 1 skipped in 71.89s (0:01:11)   # round 1
+37 passed, 1 skipped in 73.96s (0:01:13)   # round 2
+IDEMPOTENCY OK: 38 tests identical across 2 rounds (pass=37, fail=0, skip=1)
+round-1 exit=0 round-2 exit=0
+ACCEPTANCE: PASS
+```
+
+### 汇总数字
+
+**38 条矩阵条目；37 Pass / 0 Fail / 1 Skip / 0 XFail**；两轮逐项一致，exit=0/0，ACCEPTANCE: PASS。与第三轮（main @8ceb013）相比矩阵数字零变化：public mode 的合入未触碰 QA 层任何判定（QA 套件全部运行在默认本地模式，public mode 仅由专属单测/集成测试覆盖，见 docs/verification.md §18）。
+
+### 失败/未通过项清单
+
+无 Fail、无 XFail；唯一 Skip 仍为 QA-14（不适用，静态项由 test_marketplace_assets 覆盖并 Pass）。
 
 ### 遗留待办
 
