@@ -155,7 +155,12 @@ stdio 与 HTTP 双传输的 `initialize` / `tools/list` / `tools/call` 实测命
 
 ## 客户端接入
 
-配置样例统一放在 [`docs/client-configs/`](docs/client-configs/)，均为官方真实格式，示例中密钥一律用占位符。
+**主文档：[docs/MCP-ACCESS-GUIDE.md](docs/MCP-ACCESS-GUIDE.md)** —— 覆盖四种接入方式（远程 Streamable
+HTTP 只读 / 本地 stdio 全功能 / WorkBuddy 双通道 / OAuth 2.1+PKCE）与主流客户端（Claude Desktop、
+Claude Code、Cursor、VS Code、WorkBuddy、Codex CLI、Cherry Studio、Trae、飞书/Lark、Open WebUI、
+MCP Inspector）逐一配置，以及「MCP → Base URL + API Key」直连方式、验证自检命令与排错对照表。
+下表为快速索引，配置样例统一放在 [`docs/client-configs/`](docs/client-configs/)，均为官方真实格式，
+示例中密钥一律用占位符。
 
 | 客户端 | 配置文件 | 说明 |
 |---|---|---|
