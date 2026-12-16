@@ -10,6 +10,11 @@ dependencies = [
     "httpx>=0.27",
 ]
 
+[project.urls]
+Homepage = "https://zixinova.com/"
+Repository = "https://gitee.com/lijieking/ZixiNova-MCP"
+Issues = "https://gitee.com/lijieking/ZixiNova-MCP/issues"
+
 [project.scripts]
 zixinova-mcp = "zixinova_mcp.__main__:main"
 

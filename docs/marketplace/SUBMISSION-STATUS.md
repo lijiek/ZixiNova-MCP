@@ -48,3 +48,13 @@
 ## 4. 结论
 
 素材与文案已全部就绪（`lobehub.md`、`mcpmarket.md`、`assets/brand/`）；两个市场均**未完成实际提交**，阻塞点均为「需要 Owner 的人工授权/确认项」，见上文第 1、2 节，不含任何可由 agent 自行解决的缺口。
+
+## 5. WorkBuddy 官方远程市场可写性（task_e1a531b0859f，2026-12-16 追加）
+
+完整依据见 `docs/discovery/NEW-USER-ONBOARDING.md` §A；结论：
+
+- **`search_plugins` 唯一数据源是腾讯开放平台 `market-wb-plugins` 目录**（`POST https://open.workbuddy.cn/api/v2/open-platform/market-wb-plugins/search`，app.asar 反编译实证；本任务匿名探测该接口 → HTTP 302 跳 Keycloak OIDC `client_id=console`，强制账号态）。客户端只有 home/list/search/detail 只读方法，**无任何 publish 入口** → 属「只能由平台方收录」。
+- `workbuddy-connector-plugins-official`（provider 型）为腾讯商务接入的企业级 connector 目录（identityKey `...|enterprise`、per-plugin sha256、icon 托管 openplatform-cdn.codebuddy.cn），非自助。
+- `codebuddy-plugins-official`（zip 型）有公开贡献流程（zip 内 README：PR + `.codebuddy-plugin/plugin.json` + 安全审查；文档 `https://copilot.tencent.com/docs/cli/plugins`；owner 邮箱 `codebuddy@tencent.com`），但它是 CodeBuddy CLI 生态市场，**不进 WorkBuddy `search_plugins`**——用户需手动 `/plugin marketplace add <repo-url>`。
+- 联系/提交线索：`https://copilot.tencent.com/docs/cli/plugins`（插件规范与 PR 贡献流程）、`codebuddy@tencent.com`、官网 `https://www.workbuddy.cn` / `https://www.codebuddy.cn`（开放平台/商务入口待 Owner 对接）。
+- 该通道走通前，新用户侧现实路径：设置 → MCP 服务器 手填 `https://zixinova.com/api/mcp`（零安装 3 只读工具）；PyPI 化后 `uvx --from zixinova-mcp zixinova-mcp` 一行配置获得完整 9 工具（构建与 wheel stdio 冒烟已真实验证，见 `docs/pypi/PUBLISH.md`）。
