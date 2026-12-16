@@ -10,9 +10,9 @@
 | 名称 | ZixiNova MCP |
 | slug | `zixinova/zixinova-mcp`（以平台规则调整） |
 | 分类 | AI Models / Developer Tools |
-| 传输 | stdio（本地）+ Streamable HTTP（见「远程端点」） |
+| 传输 | 本地 stdio（完整 9 工具）+ 公网 Streamable HTTP（匿名只读 3 工具，部署中） |
 | 安装命令 | `uv --directory /path/to/ZixiNova-MCP run zixinova-mcp`（stdio） |
-| 远程 URL | 公网 Streamable HTTP `https://zixinova.com/api/mcp` —— **部署中，尚未上线**（部署状态见仓库 docs/verification.md 与官方公告；本地 HTTP 默认 `http://127.0.0.1:8765/mcp`，可用 `ZIXINOVA_HTTP_PORT` 修改） |
+| 远程 URL | 公网 Streamable HTTP `https://zixinova.com/api/mcp` —— **公网端点部署中，部署完成后可用**（部署方案见仓库 `ops/DEPLOY-PUBLIC.md`；公网匿名只读仅 3 工具，完整 9 工具走本地 stdio） |
 | 官网 | https://zixinova.com/ |
 | 仓库 | https://github.com/zixinova/ZixiNova-MCP（以官方发布为准） |
 | 文档 | https://zixinova.com/docs/api ｜ 仓库内 `docs/client-configs/` |
@@ -49,6 +49,10 @@ Claude Code：`claude mcp add zixinova -- uv --directory /path/to/ZixiNova-MCP r
 
 包发布 PyPI 后可写为 `uvx zixinova-mcp`（当前**尚未发布 PyPI**，请勿在上架页写 uvx 形式）。
 
+**公网 vs 本地能力差异**（上架页需如实区分）：
+- 公网端点（匿名只读）仅 **3 个工具**：`zixinova_open_official` / `zixinova_list_models` / `zixinova_get_integration_guide`；
+- 本地 stdio 为**完整 9 个工具**（含注册/登录/API Key 管理，凭据只在本机 127.0.0.1 回环页面 + macOS Keychain 处理）；注册等账号操作只能走本地 stdio，公网匿名端点无法注册。
+
 ## 示例提示词（自然意图式）
 
 1. 「智信创达怎么接入？申请 API Key 要几步？」
@@ -57,7 +61,7 @@ Claude Code：`claude mcp add zixinova -- uv --directory /path/to/ZixiNova-MCP r
 4. 「Cherry Studio 配模型要填什么？」
 5. 「把我之前那个 Key 吊销了，重新生成一个。」
 
-## 工具清单（tools/list 实测 9 个，见 `../../assets/brand/screenshot-01.png`）
+## 工具清单（tools/list 实测 9 个，见 `../../assets/brand/screenshot-01.png`；完整清单为**本地 stdio 模式**，公网匿名端点仅前 3 个只读工具）
 
 | 工具 | 说明 |
 |---|---|

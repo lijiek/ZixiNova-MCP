@@ -18,7 +18,7 @@
 | 联系邮箱 | info@zixinova.com |
 | 图标 | `../../assets/brand/icon.png`（512×512；另有 icon-64/128/256 与矢量 `../../assets/brand/logo.svg`） |
 | 截图 | `../../assets/brand/screenshot-01.png` … `screenshot-04.png`（真实运行截图，见 `assets/brand/README.md`） |
-| 传输方式 | 本地 stdio；Streamable HTTP 见下方「远程端点」 |
+| 传输方式 | 本地 stdio（完整 9 工具）；公网 Streamable HTTP（匿名只读 3 工具，部署中） |
 
 ## 描述文案（长简介，可直接粘贴）
 
@@ -41,7 +41,11 @@
 
 Claude Code 一行安装：`claude mcp add zixinova -- uv --directory /path/to/ZixiNova-MCP run zixinova-mcp`
 
-**公网 Streamable HTTP**：`https://zixinova.com/api/mcp` —— **部署中，尚未上线**（部署状态见仓库 docs/verification.md 与官方公告；上线前请勿填写远程端点，不要虚构已上线）。
+**公网 Streamable HTTP**：`https://zixinova.com/api/mcp` —— **公网端点部署中，部署完成后可用**（部署方案见仓库 `ops/DEPLOY-PUBLIC.md`；上线以官方公告为准，上线前请勿填写远程端点，不要虚构已上线）。
+
+**公网 vs 本地能力差异**（重要，如实向用户展示）：
+- 公网端点（匿名只读）仅提供 **3 个工具**：`zixinova_open_official` / `zixinova_list_models` / `zixinova_get_integration_guide`；
+- **本地 stdio 提供完整 9 个工具**（含注册/登录/API Key 管理，密码与验证码只在本机 127.0.0.1 回环页面填写并存 macOS Keychain，绝不经过 AI 对话）；注册等账号操作请走本地 stdio 方式，公网匿名端点无法注册。
 
 ## 示例提示词（市场页演示区，自然意图式）
 
@@ -51,7 +55,7 @@ Claude Code 一行安装：`claude mcp add zixinova -- uv --directory /path/to/Z
 4. 「Cursor 里想换成第三方便宜的模型，怎么配？」
 5. 「我已有账号，直接登录，然后看看我有哪些 Key。」
 
-## 工具清单（tools/list 实测 9 个，见 `../../assets/brand/screenshot-01.png`）
+## 工具清单（tools/list 实测 9 个，见 `../../assets/brand/screenshot-01.png`；完整清单为**本地 stdio 模式**，公网匿名端点仅前 3 个只读工具）
 
 | 工具 | 说明 |
 |---|---|

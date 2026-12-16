@@ -31,10 +31,13 @@
   3. 是否走 $29 付费快速通道需 Owner 拍板（涉及付款，不代办）。
   - Owner 确认后，打开 `https://mcpmarket.com/submit` 填入仓库 URL + 邮箱即可提交，无需其他准备。
 
-## 3. 公网 Streamable HTTP 端点状态
+## 3. 公网 Streamable HTTP 端点状态（口径：coordinator 2026-12-16 指示）
 
-- `https://zixinova.com/api/mcp` **尚未验证上线**：2026-12-16 从本机探测 `POST https://zixinova.com/api/mcp`，TCP 连接超时（域名解析正常 43.103.44.155，但本机网络到该主机 443 不通，无法区分「未部署」与「本机网络受限」；PRD 中该部署待 Owner/DevOps 批准执行）。
-- 处理方式：两份上架文案中该端点均标注「部署中，尚未上线」，未虚构已上线；上线后再更新文案并补充远程端点。
+- 统一口径：**公网端点 `https://zixinova.com/api/mcp` 部署中（public mode 匿名只读），部署完成后可用**；部署方案见 `ops/DEPLOY-PUBLIC.md`。文案不写「已上线可用」。
+- 能力差异（两份上架文案均已如实区分）：
+  - 公网匿名只读仅 **3 个工具**：`zixinova_open_official` / `zixinova_list_models` / `zixinova_get_integration_guide`；
+  - 本地 stdio 为**完整 9 个工具**（含注册/登录/API Key 管理，凭据只在本机回环页面 + macOS Keychain 处理）；注册等账号操作只能走本地 stdio。
+- 2026-12-16 从本机探测 `POST https://zixinova.com/api/mcp`，TCP 连接超时（域名解析正常 43.103.44.155，本机网络到该主机 443 不通，无法区分「部署未完成」与「本机网络受限」），与「部署中」口径一致。
 
 ## 4. 结论
 
