@@ -1,0 +1,18 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.lijiek/zixinova-mcp",
+  "title": "ZixiNova MCP (智信创达官方)",
+  "description": "ZixiNova official MCP: model access for AI agents (stdio + Streamable HTTP).",
+  "homepage": "https://zixinova.com/",
+  "repository": {
+    "url": "https://github.com/lijiek/ZixiNova-MCP",
+    "source": "github"
+  },
+  "version": "0.1.0",
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://zixinova.com/api/mcp"
+    }
+  ]
+}
