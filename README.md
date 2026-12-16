@@ -82,6 +82,42 @@ uv run zixinova-mcp --http --public
 部署状态以实际部署回报为准；部署手册见 [ops/DEPLOY-PUBLIC.md](ops/DEPLOY-PUBLIC.md)，
 安全口径见 [docs/SECURITY.md](docs/SECURITY.md)「公网部署（public mode）」一节。
 
+### OAuth 模式（OAuth 2.1 + PKCE，账号工具不再收用户名/密码）
+
+Owner 决策（2026-12-16）：账号类能力不靠「用户密码经过 MCP 服务器」实现。`--oauth` 模式下：
+
+- `zixinova_login` 不再弹本地密码页面，而是打开系统浏览器跳转平台授权端点
+  `https://zixinova.com/oauth/authorize`（PKCE S256：本地生成 `code_verifier`，
+  `state` 随机 + 一次性 + TTL ≤ 10 分钟）；**密码只在平台官方页面输入，绝不经过
+  MCP 进程、不进入模型上下文**；
+- 平台回调到本机 `http://127.0.0.1:<随机端口>/oauth/callback`（只监听回环，
+  校验 state / Host / Origin，重放与伪造请求一律 403/410）；
+- 用 `code + code_verifier` 向 `POST /oauth/token` 兑换 token，token 只存
+  macOS Keychain（降级 0600 文件），不打印、不写日志、不作为工具参数；
+- 账号类工具从两处读取 token：HTTP 传输场景读标准 MCP `Authorization: Bearer`
+  请求头（由 MCP 客户端持有），stdio 场景读本机 Keychain；无有效 token 时返回
+  结构化 `AUTH_REQUIRED` / `AUTH_EXPIRED` + 官方登录/授权入口引导，**不要求用户把
+  密码贴给模型**；
+- `zixinova_register` 只做注册引导（返回官方注册页链接）：注册本质是建账号，
+  OAuth 无法替代，请在官方站完成注册后再授权；
+- `zixinova_account_status` 改为基于 token 有效性（introspection）判定是否已授权，
+  **不再探测用户名是否存在**（防账号枚举）；
+- `--public --oauth` 组合（公网端点）：3 个匿名只读工具保持可用且无需 token，
+  账号类工具保留在 tools/list 但必须携带 Bearer token（公网服务器不保存任何凭据，
+  `login` 只返回「请本地授权或配置 Bearer 头」的引导）。
+
+```bash
+# 本地 stdio + OAuth（推荐：账号能力默认形态）
+uv run zixinova-mcp --oauth
+# 本地 HTTP + OAuth
+ZIXINOVA_AUTH_MODE=oauth uv run zixinova-mcp --http
+# 公网端点 + OAuth（匿名工具免 token，账号工具需 Bearer）
+ZIXINOVA_AUTH_MODE=oauth uv run zixinova-mcp --http --public
+```
+
+平台侧 OAuth 端点/scope/client_id 契约以 [docs/PLATFORM-CONTRACT.md](docs/PLATFORM-CONTRACT.md)
+为准（平台 worker：item 70，分支 `feat/oauth21-mcp-authz`；待确认项集中在 config.py）。
+
 环境变量（均已在 config.py 定义，实测有效）：
 
 | 变量 | 默认值 | 说明 |
@@ -92,6 +128,8 @@ uv run zixinova-mcp --http --public
 | `ZIXINOVA_HUMAN_TIMEOUT` | `300` | 本地回环页面等待人工输入超时（秒） |
 | `ZIXINOVA_CRED_BACKEND` / `ZIXINOVA_CREDS_DIR` | `auto` / `~/.zixinova-mcp` | 凭据后端（auto/keychain/file）与降级目录 |
 | `ZIXINOVA_PUBLIC_MODE` | 关闭 | 设为 `1` 或加 `--public` 参数：公网匿名只读模式（3 个白名单工具，禁用全部账号/凭据路径） |
+| `ZIXINOVA_AUTH_MODE` | 关闭 | 设为 `oauth` 或加 `--oauth` 参数：OAuth 2.1 + PKCE 授权模式（账号工具不收密码，token 走 Keychain / Bearer 头） |
+| `ZIXINOVA_OAUTH_CLIENT_ID` | `zixinova-mcp` | OAuth client_id（待平台契约确认） |
 
 远程托管（与 zixinova.com 同域 `/mcp`）需 Owner 批准后由 DevOps 执行，当前 MVP 以 stdio + 本地/自托管 HTTP 为主。
 
@@ -132,6 +170,8 @@ stdio 与 HTTP 双传输的 `initialize` / `tools/list` / `tools/call` 实测命
 | `zixinova_get_integration_guide` | OpenAI/Anthropic 兼容接入参数 + Cherry Studio / Cursor / Claude Code / WorkBuddy 可复制片段 | `client_name?`（openai\|anthropic\|cherry_studio\|cursor\|claude_code\|workbuddy） | 否 |
 
 典型调用顺序（server instructions 同口径）：`zixinova_open_official` → `zixinova_account_status` 判定新/老用户 →（新用户）`zixinova_register` /（老用户）`zixinova_login` → `zixinova_list_models` 比价 → `zixinova_create_api_key` → `zixinova_get_integration_guide`。
+
+> 上表为默认模式（既非 public 也非 oauth）的工具形态。`--oauth` 模式下工具名不变但形态不同：`zixinova_register` 只返回官方注册页引导（无参数、无副作用），`zixinova_login` 发起浏览器 OAuth 授权（无参数），`zixinova_account_status` 无参数且基于 token introspection 判定（不再有 `check_username`），6 个账号工具在无有效 token 时返回结构化 `AUTH_REQUIRED` / `AUTH_EXPIRED` 引导；工具参数中永远没有用户名/密码/验证码/API Key 明文。详见上文「OAuth 模式」一节。
 
 ## 安全设计（凭据永不进入模型上下文）
 

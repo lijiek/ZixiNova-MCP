@@ -213,3 +213,54 @@ P1（发布前修复或书面豁免）：R5、R7、R8、R10、R16。P2/P3：R9�
 （真实 Streamable HTTP 全链路）。
 
 **部署状态**：以实际部署回报为准；部署手册见 `ops/DEPLOY-PUBLIC.md`。
+
+## 11. OAuth 2.1 + PKCE 模式（F8，owner 决策 2026-12-16）
+
+Owner 决定：账号类能力（注册/登录/API Key 管理）**不能靠用户密码经过 MCP 服务器**实现。
+`--oauth` / `ZIXINOVA_AUTH_MODE=oauth` 模式用标准 OAuth 2.1 + PKCE 授权流替换
+「密码经本地回环页面收走、再由 MCP 提交给平台」的路径。
+
+**流程与安全约束**：
+
+1. 账号类工具不再接受任何用户名/密码/验证码参数（`tools/list` schema 层面即无）。
+2. `zixinova_login` 打开系统浏览器跳转平台授权端点 `/oauth/authorize`：
+   - `code_verifier = secrets.token_urlsafe(64)`，`code_challenge_method=S256`
+     （OAuth 2.1 禁用 plain）；
+   - `state` 随机（`secrets.token_urlsafe(32)`）+ **一次性**（首个被接受的回调即消费，
+     重放 410）+ **TTL ≤ 10 分钟**（`OAUTH_STATE_TTL=600`）；
+3. 回调只落在 `http://127.0.0.1:<临时端口>/oauth/callback`，沿用回环页面四件套：
+   仅绑定 127.0.0.1、Host 头必须为 127.0.0.1（防 DNS rebinding）、Origin 存在时必须
+   为回环、TTL 过期 410；`Cache-Control: no-store`；错误/拒绝响应不回显任何 code；
+   state 用 `secrets.compare_digest` 常量时间比较，不匹配 → 403 且消费整个流程
+   （猜测部分状态不可重试）。公网模式下回调服务器 fail-closed（直接拒绝启动）。
+4. `POST /oauth/token`（form-encoded）用 code + verifier 换 token；**平台登录页处理
+   密码，密码绝不进入 MCP 进程、模型上下文或任何日志**。
+5. token（access/refresh/expires_at）只存 macOS Keychain（降级 0600 文件，同一
+   `CredentialStore` 后端），键名 `oauth_access_token` / `oauth_refresh_token` /
+   `oauth_expires_at`，与 legacy 登录 token 分离；不打印、不进审计日志（audit
+   字段白名单本就不含 token）、不作为工具参数、不回传模型。
+6. 账号类工具读取 token 的顺序：MCP 传输 `Authorization: Bearer` 头（HTTP 场景，
+   由客户端持有；server 在调用边界捕获进 contextvar，token 永不成为工具参数）→
+   本机凭据库（stdio 场景；**公网服务器从不读本机凭据库**）。无 token → 结构化
+   `AUTH_REQUIRED`，token 过期/上游 401/introspection `active=false` → `AUTH_EXPIRED`，
+   均附官方登录/注册/控制台入口与授权方式说明——**绝不要求用户把密码贴给模型**。
+7. `zixinova_register` 只返回官方注册页引导（注册本质是建账号，OAuth 无法替代），
+   不发起任何上游请求；`zixinova_account_status` 基于 token introspection 判定，
+   **移除用户名存在性探测**（防账号枚举，R8 口径扩展到 oauth 模式）。
+8. 上游 401 统一映射为 `UnauthorizedError`（error_code=AUTH_EXPIRED）；登录端点
+   例外——`POST /api/user/login` 收到 401 仍按 B-2 统一文案处理（legacy 模式不变）。
+
+**向后兼容**：默认模式（既非 public 也非 oauth）行为完全不变，legacy 回环页面
+登录路径原样保留；public mode（非 oauth）仍为 3 工具匿名只读白名单。
+
+**测试证据**：`tests/unit/test_oauth_mode.py`（26 项：无凭据参数、AUTH_REQUIRED
+零上游请求、mock token 成功、过期→AUTH_EXPIRED、introspect 失效、Bearer 头优先、
+callback state/Host/重放拒绝、PKCE S256、public+oauth 矩阵、默认模式不变）与
+`tests/integration/test_oauth_transport.py`（3 项：mock 平台全流程——浏览器模拟
+GET authorize → 302 → 回调 → PKCE 兑换 → Keychain 存储 → 账号工具走真实调用边界；
+stdio 子进程带 seed token 的 Bearer 透传；无 token 时 AUTH_REQUIRED 且零上游请求）。
+全部使用 mock/假 token，无真实账号。
+
+**平台契约**：端点/scope/client_id 集中在 `config.py`（`OAUTH_AUTHORIZE_PATH` 等，
+均标注 TODO(platform-contract)）；期望的平台接口与待确认项见
+`docs/PLATFORM-CONTRACT.md`。

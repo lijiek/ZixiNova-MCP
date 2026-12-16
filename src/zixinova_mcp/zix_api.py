@@ -42,6 +42,24 @@ UNIFIED_LOGIN_ERROR = (
 )
 
 
+class UnauthorizedError(SafeToolError):
+    """The upstream rejected the presented credentials (HTTP 401).
+
+    In oauth mode this maps to a structured AUTH_EXPIRED result that guides
+    the user to re-authorize; in legacy login mode the message points at
+    re-running zixinova_login.
+    """
+
+    def __init__(self, message: str | None = None):
+        super().__init__(
+            message or (
+                "登录态已过期或无效 / the saved session is expired or invalid; "
+                "请重新登录后重试 (oauth 模式请重新授权 / re-authorize in oauth mode)."
+            ),
+            error_code="AUTH_EXPIRED",
+        )
+
+
 class ZixiNovaClient:
     def __init__(self, base_url: str | None = None, timeout: float | None = None):
         raw = base_url if base_url is not None else os.environ.get(
@@ -76,6 +94,11 @@ class ZixiNovaClient:
                 "ZixiNova 平台返回了重定向，已按安全策略拒绝 / upstream redirect "
                 "rejected by allowlist policy."
             )
+        if resp.status_code == 401:
+            # OAuth/legacy: the presented credentials were rejected. A stable
+            # AUTH_EXPIRED code lets the server return structured re-auth
+            # guidance instead of a generic error (never leaks which).
+            raise UnauthorizedError() from None
         if resp.status_code >= 500:
             raise SafeToolError(
                 f"ZixiNova 平台暂时不可用 (HTTP {resp.status_code})，请稍后重试。"
@@ -157,10 +180,15 @@ class ZixiNovaClient:
         The upstream message (which may distinguish "user not found" /
         "wrong password" / "banned") is never passed through.
         """
-        payload = self._request(
-            "POST", "/api/user/login",
-            json_body={"username": username, "password": password},
-        )
+        try:
+            payload = self._request(
+                "POST", "/api/user/login",
+                json_body={"username": username, "password": password},
+            )
+        except UnauthorizedError:
+            # B-2: a 401 on the login endpoint is just a failed login — it
+            # must stay indistinguishable from "wrong password".
+            raise SafeToolError(UNIFIED_LOGIN_ERROR, error_code="INVALID_CREDENTIALS") from None
         if isinstance(payload, dict) and payload.get("success") is False:
             raise SafeToolError(UNIFIED_LOGIN_ERROR, error_code="INVALID_CREDENTIALS")
         data = self._unwrap(payload, "登录")

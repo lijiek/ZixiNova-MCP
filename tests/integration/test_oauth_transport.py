@@ -1,0 +1,400 @@
+"""F8 integration: the OAuth 2.1 + PKCE flow end-to-end against a MOCK platform.
+
+No real accounts, no real tokens, no network beyond 127.0.0.1:
+  - a local mock platform serves /oauth/authorize (302 back with code+state),
+    /oauth/token (validates grant_type + S256(code_verifier) against the
+    challenge seen at authorize time), /oauth/introspect and the new-api
+    shaped /api/user/* + /api/token/* endpoints;
+  - test 1 runs the full browser-simulated flow in-process: the test acts as
+    the user agent (GETs the authorize URL, follows the redirect onto the
+    local callback), the code is exchanged with the real PKCE verifier and
+    the token lands in the (file-backed) credential store; account tools
+    then work through the real MCPServer call boundary;
+  - test 2 spawns the real server over stdio with a pre-seeded token and
+    verifies the Bearer token reaches the platform; a second spawn with an
+    empty store proves AUTH_REQUIRED with ZERO upstream requests (writes
+    included).
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import os
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+
+from mcp import ClientSession, StdioServerParameters  # noqa: E402
+from mcp.client.stdio import stdio_client  # noqa: E402
+
+MOCK_CLIENT_ID = "test-client"
+MOCK_ACCESS_TOKEN = "mock-access-token-0123456789abcdef"
+SEED_TOKEN = "seeded-access-token-fedcba9876543210"
+
+
+def _s256(verifier: str) -> str:
+    digest = hashlib.sha256(verifier.encode("ascii")).digest()
+    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+
+
+class _MockPlatform:
+    """Minimal new-api + OAuth2.1 mock. Records every request for assertions."""
+
+    def __init__(self) -> None:
+        self.requests: list[tuple[str, str, str | None]] = []  # (method, path, bearer)
+        self.challenges: dict[str, str] = {}  # state -> code_challenge
+        self.redirect_uris: dict[str, str] = {}
+        self.introspect_active = True
+
+    def start(self) -> str:
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, format, *args):  # noqa: A002
+                pass
+
+            def _bearer(self) -> str | None:
+                auth = self.headers.get("Authorization") or ""
+                return auth[7:].strip() if auth.lower().startswith("bearer ") else None
+
+            def _json(self, payload, status: int = 200) -> None:
+                body = json.dumps(payload).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def _record(self) -> str:
+                path = self.path.split("?")[0]
+                outer.requests.append((self.command, path, self._bearer()))
+                return path
+
+            def do_GET(self):  # noqa: N802
+                path = self._record()
+                if path == "/oauth/authorize":
+                    self._handle_authorize()
+                    return
+                if path == "/api/user/self":
+                    if self._bearer() not in (MOCK_ACCESS_TOKEN, SEED_TOKEN):
+                        self._json({"success": False, "message": "unauthorized"}, 401)
+                        return
+                    self._json({"success": True, "data": {"username": "oauth-user"}})
+                    return
+                if path == "/api/token/":
+                    if self._bearer() not in (MOCK_ACCESS_TOKEN, SEED_TOKEN):
+                        self._json({"success": False, "message": "unauthorized"}, 401)
+                        return
+                    self._json({"success": True, "data": [
+                        {"id": 7, "name": "mock-key", "status": 1,
+                         "key": "sk-mockkey1234567890"}]})
+                    return
+                self._json({"success": False, "message": "not found"}, 404)
+
+            def _handle_authorize(self) -> None:
+                query = urllib.parse.parse_qs(
+                    urllib.parse.urlparse(self.path).query)
+                state = (query.get("state") or [""])[0]
+                challenge = (query.get("code_challenge") or [""])[0]
+                method = (query.get("code_challenge_method") or [""])[0]
+                redirect_uri = (query.get("redirect_uri") or [""])[0]
+                if ((query.get("response_type") or [""])[0] != "code"
+                        or (query.get("client_id") or [""])[0] != MOCK_CLIENT_ID
+                        or method != "S256" or not challenge
+                        or not redirect_uri.startswith("http://127.0.0.1:")
+                        or not state):
+                    self._json({"error": "invalid_request"}, 400)
+                    return
+                outer.challenges[state] = challenge
+                outer.redirect_uris[state] = redirect_uri
+                code = f"mock-code-for-{state[:8]}"
+                sep = "&" if "?" in redirect_uri else "?"
+                location = (
+                    f"{redirect_uri}{sep}"
+                    + urllib.parse.urlencode({"code": code, "state": state})
+                )
+                self.send_response(302)
+                self.send_header("Location", location)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def _read_form(self) -> dict[str, str]:
+                length = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(length).decode("utf-8", "replace")
+                return {
+                    urllib.parse.unquote_plus(k): urllib.parse.unquote_plus(v)
+                    for k, v in (kv.split("=", 1) for kv in raw.split("&") if "=" in kv)
+                }
+
+            def do_POST(self):  # noqa: N802
+                path = self._record()
+                form = self._read_form()
+                if path == "/oauth/token":
+                    self._handle_token(form)
+                    return
+                if path == "/oauth/introspect":
+                    self._json({
+                        "active": outer.introspect_active,
+                        "sub": "oauth-user" if outer.introspect_active else None,
+                    })
+                    return
+                if path == "/api/token/":
+                    if self._bearer() not in (MOCK_ACCESS_TOKEN, SEED_TOKEN):
+                        self._json({"success": False, "message": "unauthorized"}, 401)
+                        return
+                    self._json({"success": True, "data": {"id": 9}})
+                    return
+                if path.startswith("/api/token/") and path.endswith("/key"):
+                    if self._bearer() not in (MOCK_ACCESS_TOKEN, SEED_TOKEN):
+                        self._json({"success": False, "message": "unauthorized"}, 401)
+                        return
+                    self._json({"success": True, "data": {"key": "sk-mockfullkey123456"}})
+                    return
+                self._json({"success": False, "message": "not found"}, 404)
+
+            def _handle_token(self, form: dict[str, str]) -> None:
+                if form.get("grant_type") != "authorization_code":
+                    self._json({"error": "unsupported_grant_type"}, 400)
+                    return
+                # The issued code embeds the first 8 chars of its state.
+                matched = None
+                for known_state, known_challenge in outer.challenges.items():
+                    if known_state.startswith(form.get("code", "").replace(
+                            "mock-code-for-", "")[:8]):
+                        matched = known_state
+                        break
+                if matched is None or form.get("code") != f"mock-code-for-{matched[:8]}":
+                    self._json({"error": "invalid_grant"}, 400)
+                    return
+                if _s256(form.get("code_verifier", "")) != outer.challenges[matched]:
+                    # PKCE proof failed -> no token ever leaves the mock.
+                    self._json({"error": "invalid_grant"}, 400)
+                    return
+                if form.get("client_id") != MOCK_CLIENT_ID:
+                    self._json({"error": "invalid_client"}, 400)
+                    return
+                self._json({
+                    "access_token": MOCK_ACCESS_TOKEN,
+                    "token_type": "Bearer",
+                    "expires_in": 3600,
+                    "refresh_token": "mock-refresh-token",
+                })
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        server.daemon_threads = True
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.server = server
+        return f"http://127.0.0.1:{server.server_address[1]}"
+
+    def stop(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+
+@pytest.fixture()
+def mock_platform(monkeypatch, tmp_path: Path):
+    platform = _MockPlatform()
+    base = platform.start()
+    monkeypatch.setenv("ZIXINOVA_API_BASE", base)
+    monkeypatch.setenv("ZIXINOVA_ALLOW_INSECURE_LOCAL_BASE", "1")
+    monkeypatch.setenv("ZIXINOVA_OAUTH_CLIENT_ID", MOCK_CLIENT_ID)
+    monkeypatch.setenv("ZIXINOVA_CRED_BACKEND", "file")
+    monkeypatch.setenv("ZIXINOVA_CREDS_DIR", str(tmp_path / "creds"))
+    monkeypatch.delenv("ZIXINOVA_PUBLIC_MODE", raising=False)
+    monkeypatch.delenv("ZIXINOVA_OAUTH_MODE", raising=False)
+    try:
+        yield platform
+    finally:
+        platform.stop()
+
+
+def test_oauth_flow_end_to_end_against_mock_platform(mock_platform, monkeypatch):
+    from zixinova_mcp import oauth_client
+    from zixinova_mcp.keychain import CredentialStore
+    from zixinova_mcp.redact import SafeToolError
+    from zixinova_mcp.server import build_server
+    from zixinova_mcp.zix_api import UnauthorizedError
+
+    creds = CredentialStore()
+    captured: list[str] = []
+    outcome: dict = {}
+
+    def run_flow():
+        outcome["result"] = oauth_client.authorize_interactively(
+            creds, open_browser=False, on_url=captured.append)
+
+    thread = threading.Thread(target=run_flow, daemon=True)
+    thread.start()
+    deadline = time.time() + 10
+    while not captured and time.time() < deadline:
+        time.sleep(0.05)
+    assert captured, "authorize URL was never produced"
+    # Act as the user's browser: GET the authorize URL; the mock 302s onto the
+    # local loopback callback, which completes the flow with a real code.
+    with urllib.request.urlopen(captured[0], timeout=10) as resp:
+        assert resp.status == 200
+    thread.join(timeout=15)
+    assert not thread.is_alive(), "authorization flow did not finish"
+    result = outcome["result"]
+    assert result["status"] == "ok", result
+    assert result["expires_at"]  # derived from expires_in
+
+    # The token is stored locally and never part of the flow result.
+    stored = oauth_client.load_stored_token(creds)
+    assert stored and stored["access_token"] == MOCK_ACCESS_TOKEN
+    assert MOCK_ACCESS_TOKEN not in json.dumps(outcome["result"])
+
+    # Account tools now work through the real call boundary.
+    server = build_server(oauth=True)
+
+    async def call(name, args):
+        res = await server.call_tool(name, args)
+        return (getattr(res, "structured_content", None)
+                or getattr(res, "structuredContent", None)
+                or json.loads(res.content[0].text))
+
+    import asyncio
+
+    payload = asyncio.run(call("zixinova_account_status", {}))
+    assert payload["status"] == "ok"
+    assert payload["account_state"] == "logged_in"
+    assert payload["logged_in_as"] == "oauth-user"
+
+    payload = asyncio.run(call("zixinova_list_api_keys", {}))
+    assert payload["status"] == "ok" and payload["count"] == 1
+    assert payload["keys"][0]["id"] == 7
+
+    # The platform saw the Bearer token (never as a tool argument).
+    assert ("GET", "/api/token/", MOCK_ACCESS_TOKEN) in mock_platform.requests
+    assert ("POST", "/oauth/introspect", None) in mock_platform.requests
+
+    # Revoked/expired via introspection -> AUTH_EXPIRED.
+    mock_platform.introspect_active = False
+    payload = asyncio.run(call("zixinova_account_status", {}))
+    assert payload["error_code"] == "AUTH_EXPIRED"
+
+    # A bogus code can never yield a token (unknown grant -> 400).
+    import httpx
+    mock_base = f"http://127.0.0.1:{mock_platform.server.server_address[1]}"
+    resp = httpx.post(
+        f"{mock_base}/oauth/token",
+        data={"grant_type": "authorization_code", "code": "bogus",
+              "code_verifier": "unused-verifier",
+              "redirect_uri": "http://127.0.0.1:1/oauth/callback",
+              "client_id": MOCK_CLIENT_ID},
+        timeout=10)
+    assert resp.status_code == 400
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def _seed_credentials(creds_dir: Path, token: str) -> None:
+    creds_dir.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "oauth_access_token": token,
+        "oauth_expires_at": str(int(time.time()) + 3600),
+    }
+    (creds_dir / "credentials.json").write_text(
+        json.dumps(payload), encoding="utf-8")
+
+
+def _stdio_env(base: str, creds_dir: Path) -> dict[str, str]:
+    env = dict(os.environ)
+    env.update({
+        "ZIXINOVA_API_BASE": base,
+        "ZIXINOVA_ALLOW_INSECURE_LOCAL_BASE": "1",
+        "ZIXINOVA_OAUTH_CLIENT_ID": MOCK_CLIENT_ID,
+        "ZIXINOVA_CRED_BACKEND": "file",
+        "ZIXINOVA_CREDS_DIR": str(creds_dir),
+        "ZIXINOVA_AUDIT_LOG": "off",
+        "PYTHONPATH": str(ROOT / "src"),
+    })
+    for var in ("ZIXINOVA_PUBLIC_MODE", "ZIXINOVA_OAUTH_MODE"):
+        env.pop(var, None)
+    return env
+
+
+@pytest.mark.integration
+def test_stdio_oauth_server_uses_seeded_token(mock_platform, tmp_path: Path):
+    creds_dir = tmp_path / "creds"
+    _seed_credentials(creds_dir, SEED_TOKEN)
+    params = StdioServerParameters(
+        command=sys.executable,
+        args=["-m", "zixinova_mcp", "--oauth"],
+        cwd=str(ROOT),
+        env=_stdio_env(f"http://127.0.0.1:{mock_platform.server.server_address[1]}",
+                       creds_dir),
+    )
+
+    import asyncio
+
+    async def run():
+        async with stdio_client(params) as (read, write):
+            async with ClientSession(read, write) as session:
+                init = await session.initialize()
+                assert init.server_info.name == "zixinova-mcp"
+                tools = await session.list_tools()
+                assert len(tools.tools) == 9
+                res = await session.call_tool("zixinova_list_api_keys", {})
+                return res
+
+    res = asyncio.run(run())
+    text = "".join(c.text for c in res.content if hasattr(c, "text"))
+    payload = json.loads(text)
+    assert payload["status"] == "ok"
+    assert payload["count"] == 1
+    # The seeded token travelled as the Authorization header.
+    assert ("GET", "/api/token/", SEED_TOKEN) in mock_platform.requests
+
+
+@pytest.mark.integration
+def test_stdio_oauth_server_without_token_auth_required_no_writes(
+        mock_platform, tmp_path: Path):
+    creds_dir = tmp_path / "empty-creds"  # no stored token at all
+    params = StdioServerParameters(
+        command=sys.executable,
+        args=["-m", "zixinova_mcp", "--oauth"],
+        cwd=str(ROOT),
+        env=_stdio_env(f"http://127.0.0.1:{mock_platform.server.server_address[1]}",
+                       creds_dir),
+    )
+
+    import asyncio
+
+    async def run():
+        async with stdio_client(params) as (read, write):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                results = {}
+                for name, args in (
+                    ("zixinova_account_status", {}),
+                    ("zixinova_create_api_key", {"name": "k", "confirm": True}),
+                    ("zixinova_list_api_keys", {}),
+                    ("zixinova_revoke_api_key", {"key_id": 1, "confirm": True}),
+                ):
+                    res = await session.call_tool(name, args)
+                    text = "".join(c.text for c in res.content if hasattr(c, "text"))
+                    results[name] = json.loads(text)
+                return results
+
+    results = asyncio.run(run())
+    for name, payload in results.items():
+        assert payload["error_code"] == "AUTH_REQUIRED", (name, payload)
+    # ZERO upstream requests happened at all — reads and writes included.
+    assert mock_platform.requests == []
