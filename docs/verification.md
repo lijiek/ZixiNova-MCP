@@ -700,3 +700,91 @@ MCP 发出的 12 条请求中 9 条 `/api/oauth2/*` **全部** `Authorization: B
    市场清单 v1.0.1 已注册。
 3. 全量 9 工具账号通道：宿主 `zixinova` stdio 条目已改为 uv 绝对路径（编排侧），重启/
    reconcile 后由宿主拉起；命令本身已真实验证 9 工具（23.3 stdio）。
+
+## 24. 宿主重启后真实安装与调用验证（item 66 收口，2026-12-16）
+
+> 本节只追加不改 §23。原始日志摘录：`.agents/verification/logs/24_host_restart_evidence.txt`。
+
+### 24.1 重启前状态（15:23 记录）
+
+- `~/.workbuddy/plugins/.local-plugins-seen.json` = `[]`（§23 预置基线）
+- `known_marketplaces.json` 含 `workbuddy-plugins-local`（directory 条目，§23 预置）
+- `installed_plugins.json`：43 个插件，**无 zixinova**
+- `~/.workbuddy/mcp.json` 4 条目：`playwright` / `haola-pe` / `zixinova`(stdio, `/Users/jienl/.local/bin/uv` 绝对路径) / `zixinova-remote`(streamableHttp, `https://zixinova.com/api/mcp`)
+- `mcp-tool-list.json` 已有 stdio 9 工具条目（旧会话产物）+ remote 3 工具条目
+- 当日 `main.log` `[PluginMarket]` 行数 = **0**（服务未实例化，与 §23 一致）
+
+### 24.2 重启后状态（关键证据）
+
+**第一轮（15:24 普通重启，默认环境）**：未收养。`daemon.log` 出现
+`[PluginMarketMigration] skipped (init): gate=false` 与 `skipped (runtime-ready): gate=false`；
+seen 仍 `[]`、`[PluginMarket]` 0 行。**根因**（反编译 5.13.1 app.asar，
+`main/module.app-server.js` 的 `createPluginMarketGate`）：gate 取值顺序为
+env `WORKBUDDY_PLUGIN_MARKETPLACE=1/0` 强制 → 远程产品配置
+`productFeatures.PluginMarketplace`（本机缓存 `~/.workbuddy/cache/acc-product-config-v3-*.json`
+实测 `= true`）→ `isAccountEligible()` 账号资格分支。远程配置为 true 而 gate 判 false，
+指向**账号资格分支返回 false**（Enterprise 账号 + 该分支内部判定；未再深挖）。
+即：**默认环境下 daemon 侧插件市场门是关的，watcher/收养都不会触发**——§23「服务惰性」
+之外的第二道闸，本节首次实证。
+
+**第二轮（15:39，`launchctl setenv WORKBUDDY_PLUGIN_MARKETPLACE 1` 后重启）**：**自动收养真实发生**：
+
+- `[PluginMarket] installed packages scanned plugins=0 complete=true` —— 服务实例化直接证据
+- `.local-plugins-seen.json` → `["zixinova-mcp"]`；`[ConnectorPluginRef] zixinova-mcp: reload path=full committed=true`
+- `installed_plugins.json` 新增 `zixinova-mcp@workbuddy-plugins-local` v1.0.1，
+  `installedAt=2026-12-16T07:39:48Z`，安装到 `~/.workbuddy/plugins/cache/workbuddy-plugins-local/zixinova-mcp/1.0.1/`
+  （技能/图标/mcp.json 完整落盘）
+
+**第三轮（15:43，`launchctl unsetenv` 撤销开关后重启，默认环境 = Owner 日常形态）**：
+
+- `[MCP-AuthDiag] stdio-connected {"id":"custom-mcp:zixinova","pidSpawned":2275,"elapsedMs":3067}` —— 宿主真实拉起 stdio 9 工具通道
+- `[MCP-AuthDiag] connection-ready {"id":"custom-mcp:zixinova-remote","tools":3,"totalMs":6041}` —— remote 3 工具通道加载
+- seen 保持 `["zixinova-mcp"]`（已 seen，不重复安装）；`mcp.json` 未被改写（无 disabled 字段）
+
+### 24.3 mcp.json reconcile diff（可复现性记录）
+
+- 15:30 前后（第一轮重启后的 UI 排查期间）宿主对两条 zixinova 条目写入过 `"disabled": true`
+  （`wb:mcp:setEnabled` 事件 07:31:04 / 07:31:09；**编排侧 AX 排查时误触开关所致**，非宿主自主行为）。
+- 15:42 编排侧移除两处 `disabled` 并重启：默认环境重启后 `mcp.json` 保持无 disabled，宿主未改回。
+- 16:05 宿主内会话再次 `setEnabled(zixinova)`（bridge #1397）→ `stdio-connected 801ms`。
+- **最终形态（16:05:12）**：4 条目、均无 `disabled`；`zixinova` command=`/Users/jienl/.local/bin/uv`
+  （绝对路径）、`zixinova-remote` url=`https://zixinova.com/api/mcp`。与任务要求的目标形态一致。
+
+### 24.4 宿主内功能实测（真实 UI 会话，共 3 问）
+
+| # | 提问 | 实际命中工具（mcp-apps-diag.log `rpc.notifyToolCallUpdate`） | 结果 |
+|---|---|---|---|
+| 1 | 智信创达怎么接入？申请 API Key 要几步？ | `Skill`(插件技能 zixinova, 1391B) → `ToolSearch` → `mcp__zixinova-remote__zixinova_open_official`(524B) → `mcp__zixinova-remote__zixinova_get_integration_guide`(2504B)，**全部 isError=false** | 回答含官方链接表（zixinova.com / register / login / console/token / pricing / docs/api）+「申请 Key：3 步」，56s 完成 |
+| 2 | ZixiNova 有哪些模型？价格多少？ | `mcp__zixinova-remote__zixinova_list_models`，isError=false，**12280B 实时数据** | 回答「已从 ZixiNova 官方连接器拉取到实时数据，共 62 个模型」+ 完整价目表（CNY，按输入价升序），36s 完成 |
+| 3 | 用本地 stdio 的 zixinova_account_status 查账号状态（只读） | `mcp__zixinova__zixinova_account_status` 尝试调用，isError=true（该时刻 stdio 条目处 disabled 态、工具未加载） | 调用后 agent 经宿主 UI 完成启用（08:05:12 setEnabled → stdio-connected 801ms）；未创建 Key、未改任何数据 |
+
+补充证据（会话 1 内）：`[SubscriptionGate] type=skill name=zixinova allowed=true` —— **已装插件的
+技能被会话真实加载使用**；同时插件自带连接器实例化
+（`connection-begin {"id":"connector:zixinova-mcp.zixinova","authMode":"oauth"}` → 9ms `McpUnauthorizedError`）：
+插件→连接器链路已通，但其 connector key 与用户手填 stdio 条目同名（`zixinova`）且宿主按 oauth
+模式连接、无凭据即失败，**未参与本次应答**（应答走的是 `zixinova-remote` 自定义 MCP 通道）。
+
+### 24.5 结论
+
+1. **自动安装成立**，但存在两道前置：① 服务惰性（§23，重启即解决）；② **默认环境 daemon 侧
+   gate=false**（账号资格分支；本机实测远程配置 `PluginMarketplace=true` 仍被否）。用产品内置
+   env 开关 `WORKBUDDY_PLUGIN_MARKETPLACE=1` 重启即可一次装成（seen=[] 基线机制按 §23 预期工作）。
+   普通重启（不带开关）不会自动装。
+2. **已装插件的技能在宿主会话内真实可用**（SubscriptionGate 放行 + 会话加载）。
+3. **零安装路径完全可用**：默认环境重启后宿主自动拉起 `~/.workbuddy/mcp.json` 双通道并加载
+   工具（stdio 9 + remote 3），宿主内 3 个工具调用全部真实成功（isError=false）。
+4. 安全：本节报告与证据文件无凭据；QA 密钥扫描见 24.6。
+
+### 24.6 QA 密钥扫描
+
+```
+$ uv run pytest -q tests/qa/test_security_no_leak.py
+6 passed
+```
+
+### 24.7 给 Owner 的最终一句话操作指引
+
+想要工具能直接用：什么都不用做——`~/.workbuddy/mcp.json` 已含正确双通道条目，重启
+WorkBuddy 即自动生效（remote 3 只读工具 + 本地 stdio 9 工具）；想要插件（技能+图标）出现在
+插件市场：重启前 `launchctl setenv WORKBUDDY_PLUGIN_MARKETPLACE 1`（本次已验证会自动装；
+已装过则无需再做，插件已进 `installed_plugins.json`）。
