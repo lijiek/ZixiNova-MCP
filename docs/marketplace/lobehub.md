@@ -18,7 +18,7 @@
 | 联系邮箱 | info@zixinova.com |
 | 图标 | `../../assets/brand/icon.png`（512×512；另有 icon-64/128/256 与矢量 `../../assets/brand/logo.svg`） |
 | 截图 | `../../assets/brand/screenshot-01.png` … `screenshot-04.png`（真实运行截图，见 `assets/brand/README.md`） |
-| 传输方式 | 本地 stdio（完整 9 工具）；公网 Streamable HTTP（匿名只读 3 工具，部署中） |
+| 传输方式 | 公网 Streamable HTTP `https://zixinova.com/api/mcp`（已上线，可直接连接；匿名只读 3 工具）；本地 stdio（完整 9 工具） |
 
 ## 描述文案（长简介，可直接粘贴）
 
@@ -26,7 +26,20 @@
 
 ## 安装方式
 
-**本地 stdio（推荐，当前主用方式）**：
+**公网远程 URL（已上线，可直接连接）**：
+
+```json
+{
+  "mcpServers": {
+    "zixinova": {
+      "type": "streamableHttp",
+      "url": "https://zixinova.com/api/mcp"
+    }
+  }
+}
+```
+
+**本地 stdio**（`/path/to/ZixiNova-MCP` 按用户机器上仓库实际路径填写；开发机当前为 `/Users/jienl/workspaces/ZixiNova-MCP`，WorkBuddy 等客户端按实际情况表述）：
 
 ```json
 {
@@ -41,7 +54,7 @@
 
 Claude Code 一行安装：`claude mcp add zixinova -- uv --directory /path/to/ZixiNova-MCP run zixinova-mcp`
 
-**公网 Streamable HTTP**：`https://zixinova.com/api/mcp` —— **公网端点部署中，部署完成后可用**（部署方案见仓库 `ops/DEPLOY-PUBLIC.md`；上线以官方公告为准，上线前请勿填写远程端点，不要虚构已上线）。
+> 公网为匿名只读模式，仅 3 个工具；注册/登录/API Key 管理需本地 stdio 模式（凭据只在本机 127.0.0.1 回环页面 + macOS Keychain 处理）。
 
 **公网 vs 本地能力差异**（重要，如实向用户展示）：
 - 公网端点（匿名只读）仅提供 **3 个工具**：`zixinova_open_official` / `zixinova_list_models` / `zixinova_get_integration_guide`；

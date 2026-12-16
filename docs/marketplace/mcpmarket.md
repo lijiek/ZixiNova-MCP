@@ -10,9 +10,9 @@
 | 名称 | ZixiNova MCP |
 | slug | `zixinova/zixinova-mcp`（以平台规则调整） |
 | 分类 | AI Models / Developer Tools |
-| 传输 | 本地 stdio（完整 9 工具）+ 公网 Streamable HTTP（匿名只读 3 工具，部署中） |
+| 传输 | 公网 Streamable HTTP `https://zixinova.com/api/mcp`（已上线，可直接连接；匿名只读 3 工具）+ 本地 stdio（完整 9 工具） |
 | 安装命令 | `uv --directory /path/to/ZixiNova-MCP run zixinova-mcp`（stdio） |
-| 远程 URL | 公网 Streamable HTTP `https://zixinova.com/api/mcp` —— **公网端点部署中，部署完成后可用**（部署方案见仓库 `ops/DEPLOY-PUBLIC.md`；公网匿名只读仅 3 工具，完整 9 工具走本地 stdio） |
+| 远程 URL | 公网 Streamable HTTP `https://zixinova.com/api/mcp` —— **已上线，可直接连接**；公网匿名只读仅 3 工具，完整 9 工具走本地 stdio |
 | 官网 | https://zixinova.com/ |
 | 仓库 | https://github.com/zixinova/ZixiNova-MCP（以官方发布为准） |
 | 文档 | https://zixinova.com/docs/api ｜ 仓库内 `docs/client-configs/` |
@@ -32,7 +32,20 @@ Official MCP server for ZixiNova (智信创达), a large-model API platform. Let
 
 ## 安装命令 / 配置
 
-stdio mcp.json：
+公网远程 URL（已上线，可直接连接）：
+
+```json
+{
+  "mcpServers": {
+    "zixinova": {
+      "type": "streamableHttp",
+      "url": "https://zixinova.com/api/mcp"
+    }
+  }
+}
+```
+
+stdio mcp.json（`/path/to/ZixiNova-MCP` 按用户机器上仓库实际路径填写；开发机当前为 `/Users/jienl/workspaces/ZixiNova-MCP`，WorkBuddy 等客户端按实际情况表述）：
 
 ```json
 {
@@ -48,6 +61,8 @@ stdio mcp.json：
 Claude Code：`claude mcp add zixinova -- uv --directory /path/to/ZixiNova-MCP run zixinova-mcp`
 
 包发布 PyPI 后可写为 `uvx zixinova-mcp`（当前**尚未发布 PyPI**，请勿在上架页写 uvx 形式）。
+
+> 公网为匿名只读模式，仅 3 个工具；注册/登录/API Key 管理需本地 stdio 模式（凭据只在本机回环页面 + macOS Keychain 处理）。
 
 **公网 vs 本地能力差异**（上架页需如实区分）：
 - 公网端点（匿名只读）仅 **3 个工具**：`zixinova_open_official` / `zixinova_list_models` / `zixinova_get_integration_guide`；
