@@ -229,6 +229,34 @@ def _auth_guidance_result(code: str, message: str) -> dict[str, Any]:
     return payload
 
 
+def _request_headers(context: Any) -> Any:
+    """Request headers across MCP SDK Context shapes (2.3.0 and legacy).
+
+    Priority: ``Context.headers`` (mcp>=2.3.0 MCPServer Context property) ->
+    ``context.transport.headers`` (legacy TransportContext exposure) ->
+    ``context.request_context.request.headers`` (Starlette Request). Every
+    lookup is exception-safe (the 2.3.0 ``headers``/``request_context``
+    properties raise outside a request); returns None on stdio / context-less
+    calls, so the stdio behavior is unchanged.
+    """
+    headers = None
+    try:
+        headers = getattr(context, "headers", None)
+    except Exception:  # noqa: BLE001 - header lookup must never break a tool call
+        headers = None
+    if headers is None:
+        transport = getattr(context, "transport", None)
+        headers = getattr(transport, "headers", None)
+    if headers is None:
+        try:
+            request = getattr(getattr(context, "request_context", None),
+                              "request", None)
+        except Exception:  # noqa: BLE001
+            request = None
+        headers = getattr(request, "headers", None)
+    return headers
+
+
 def _wrap_audited(server: MCPServer, public: bool = False) -> None:
     """B-5: structured call audit at the tool boundary (field whitelist only).
 
@@ -244,7 +272,7 @@ def _wrap_audited(server: MCPServer, public: bool = False) -> None:
         started = time.monotonic()
         audit.log_event("tool_call", tool=name, mode=mode)
         bearer = None
-        headers = getattr(getattr(context, "transport", None), "headers", None)
+        headers = _request_headers(context)
         if headers is not None:
             bearer = oauth_client.parse_bearer_header(headers)
         token_handle = oauth_client.set_current_bearer(bearer)

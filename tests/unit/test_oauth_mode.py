@@ -31,6 +31,7 @@ import http.client
 import json
 import urllib.request
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -38,6 +39,7 @@ from zixinova_mcp import config, loopback, oauth_client
 from zixinova_mcp.keychain import CredentialStore
 from zixinova_mcp.server import (
     PUBLIC_MODE_WHITELIST,
+    _request_headers,
     build_server,
 )
 from zixinova_mcp.zix_api import ZixiNovaClient
@@ -622,3 +624,147 @@ def test_public_oauth_loopback_display_fail_closed(monkeypatch):
     monkeypatch.setenv(config.ENV_PUBLIC_MODE, "1")
     with pytest.raises(RuntimeError, match="public mode"):
         loopback.display_secret(title="t", secret="x", timeout=1)
+
+
+# --------------------------------------------------------------------------
+# SDK 2.3.0 Context shape regression: request headers live directly on
+# Context.headers (mcp 2.3.0 removed Context.transport). _wrap_audited must
+# read Context.headers first, or the transport Authorization: Bearer is
+# silently dropped and remote OAuth account tools are permanently
+# AUTH_REQUIRED (real bug, probe-verified 2026-12-16).
+# --------------------------------------------------------------------------
+
+
+class _ContextHeadersOnly:
+    """mcp>=2.3.0 MCPServer Context shape: `headers` directly on the context."""
+
+    def __init__(self, headers=None):
+        self._headers = headers
+
+    @property
+    def headers(self):
+        return self._headers
+
+
+class _RaisingHeadersContext:
+    """2.3.0 Context outside a request: the headers property raises."""
+
+    @property
+    def headers(self):
+        raise ValueError("Context is not available outside of a request")
+
+
+class _StarletteRequestContext:
+    """Fallback shape: headers on context.request_context.request."""
+
+    def __init__(self, headers=None):
+        self.request_context = SimpleNamespace(
+            request=SimpleNamespace(headers=headers or {}))
+
+
+def _capture_current_bearer(monkeypatch):
+    """Patch oauth_list_keys to record oauth_client.current_bearer() at call time."""
+    captured = []
+
+    def fake_oauth_list_keys(self):
+        captured.append(oauth_client.current_bearer())
+        return []
+
+    monkeypatch.setattr(ZixiNovaClient, "oauth_list_keys", fake_oauth_list_keys)
+    return captured
+
+
+def test_request_headers_shape_priority_and_safety():
+    # 2.3.0 shape wins
+    assert _request_headers(
+        _ContextHeadersOnly({"Authorization": "Bearer a"})) == {
+        "Authorization": "Bearer a"}
+    # legacy transport shape still honored (backward compatible)
+    assert _request_headers(
+        _FakeContext({"Authorization": "Bearer b"})) == {
+        "Authorization": "Bearer b"}
+    # starlette request fallback shape
+    assert _request_headers(
+        _StarletteRequestContext({"Authorization": "Bearer c"})) == {
+        "Authorization": "Bearer c"}
+    # a context with none of the shapes -> None (stdio / context-less calls)
+    assert _request_headers(SimpleNamespace()) is None
+    assert _request_headers(None) is None
+    # a raising headers property must never break a tool call
+    assert _request_headers(_RaisingHeadersContext()) is None
+
+
+async def test_bearer_header_sdk_2_3_0_context_reaches_current_bearer(
+        oauth_server, monkeypatch):
+    captured = _capture_current_bearer(monkeypatch)
+    res = await oauth_server.call_tool(
+        "zixinova_list_api_keys", {},
+        context=_ContextHeadersOnly(
+            {"Authorization": f"Bearer {TEST_TOKEN}"}))
+    assert _payload(res)["status"] == "ok"
+    assert captured == [TEST_TOKEN]  # parsed into oauth_client.current_bearer()
+
+
+@pytest.mark.parametrize("headers", [
+    {"Authorization": f"Bearer {TEST_TOKEN}"},
+    {"authorization": f"bearer {TEST_TOKEN}"},       # lowercase header+scheme
+    {"Authorization": f"Bearer   {TEST_TOKEN}  "},   # extra whitespace
+    {"Accept": "application/json", "authorization": f"Bearer {TEST_TOKEN}",
+     "X-Trace-Id": "trace-1"},                       # extra unrelated headers
+])
+async def test_bearer_header_parsing_variants_sdk_2_3_0_shape(
+        headers, oauth_server, monkeypatch):
+    captured = _capture_current_bearer(monkeypatch)
+    res = await oauth_server.call_tool(
+        "zixinova_list_api_keys", {}, context=_ContextHeadersOnly(headers))
+    assert _payload(res)["status"] == "ok"
+    assert captured == [TEST_TOKEN]
+
+
+async def test_no_bearer_header_auth_required_zero_upstream_sdk_2_3_0_shape(
+        oauth_server, no_upstream):
+    res = await oauth_server.call_tool(
+        "zixinova_account_status", {}, context=_ContextHeadersOnly({}))
+    payload = _payload(res)
+    assert payload["status"] == "error"
+    assert payload["error_code"] == "AUTH_REQUIRED"
+    assert no_upstream == []  # fail-closed: no upstream request without Bearer
+
+
+@pytest.mark.parametrize("headers", [
+    {"Authorization": f"Basic {TEST_TOKEN}"},   # wrong scheme
+    {"Authorization": TEST_TOKEN},              # missing Bearer scheme
+])
+async def test_wrong_scheme_header_fail_closed(headers, oauth_server,
+                                               no_upstream):
+    res = await oauth_server.call_tool(
+        "zixinova_account_status", {}, context=_ContextHeadersOnly(headers))
+    payload = _payload(res)
+    assert payload["status"] == "error"
+    assert payload["error_code"] == "AUTH_REQUIRED"
+    assert no_upstream == []
+
+
+async def test_stdio_contextless_path_unchanged(oauth_server, monkeypatch):
+    """stdio (no headers on the context): the local store is used, as before."""
+    _store_token("local-store-token-bbbbbbbbbbbbbbbb")
+    seen = []
+
+    def fake_oauth_list_keys(self):
+        seen.append(self._access_token)
+        return []
+
+    monkeypatch.setattr(ZixiNovaClient, "oauth_list_keys", fake_oauth_list_keys)
+    res = await oauth_server.call_tool("zixinova_list_api_keys", {}, context=None)
+    payload = _payload(res)
+    assert payload["status"] == "ok"
+    assert seen == ["local-store-token-bbbbbbbbbbbbbbbb"]
+
+
+async def test_stdio_contextless_without_token_auth_required(oauth_server,
+                                                             no_upstream):
+    res = await oauth_server.call_tool("zixinova_account_status", {})
+    payload = _payload(res)
+    assert payload["status"] == "error"
+    assert payload["error_code"] == "AUTH_REQUIRED"
+    assert no_upstream == []
