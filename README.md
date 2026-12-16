@@ -90,17 +90,30 @@ Owner 决策（2026-12-16）：账号类能力不靠「用户密码经过 MCP �
   `https://zixinova.com/oauth/authorize`（PKCE S256：本地生成 `code_verifier`，
   `state` 随机 + 一次性 + TTL ≤ 10 分钟）；**密码只在平台官方页面输入，绝不经过
   MCP 进程、不进入模型上下文**；
-- 平台回调到本机 `http://127.0.0.1:<随机端口>/oauth/callback`（只监听回环，
-  校验 state / Host / Origin，重放与伪造请求一律 403/410）；
+- 平台回调到本机固定回调地址 `http://127.0.0.1:8642/oauth/callback`
+  （redirect_uri 为平台精确白名单值，`ZIXINOVA_OAUTH_CALLBACK_PORT` 可覆盖；
+  只监听回环，校验 state / Host / Origin，重放与伪造请求一律 403/410）；
+  授权流程需用户在平台同意页**点击一次「Authorize」**，拒绝时回调携带
+  `error=access_denied`（MCP 已兼容）；
 - 用 `code + code_verifier` 向 `POST /oauth/token` 兑换 token，token 只存
   macOS Keychain（降级 0600 文件），不打印、不写日志、不作为工具参数；
 - 账号类工具从两处读取 token：HTTP 传输场景读标准 MCP `Authorization: Bearer`
   请求头（由 MCP 客户端持有），stdio 场景读本机 Keychain；无有效 token 时返回
   结构化 `AUTH_REQUIRED` / `AUTH_EXPIRED` + 官方登录/授权入口引导，**不要求用户把
   密码贴给模型**；
+- 账号类工具（account_status / create / list / revoke）用该 token 调平台 OAuth 2.1
+  **受保护资源端点** `GET /api/oauth2/account`、`POST /api/oauth2/account/keys`、
+  `DELETE /api/oauth2/account/keys/:id`（仅 `Authorization: Bearer` 头，无
+  `New-Api-User` 头、无分页参数）；平台 401 `invalid_token` → `AUTH_EXPIRED`
+  （引导重新授权）、403 `insufficient_scope` → `INSUFFICIENT_SCOPE`（注明缺失
+  scope）、400 `limit_exceeded` → `KEY_LIMIT_EXCEEDED`（引导去控制台清理）、
+  404 → `KEY_NOT_FOUND`。MCP **不调用** `/oauth/introspect`（平台确认 RS 不调用
+  完全允许）；
+- 创建 Key 的完整 `sk-` 只在创建响应里返回一次：本地 stdio 模式仍经本地回环页面
+  交付一次；公网端点只返回掩码；列举永远只有平台侧掩码（`masked_key`）；
 - `zixinova_register` 只做注册引导（返回官方注册页链接）：注册本质是建账号，
   OAuth 无法替代，请在官方站完成注册后再授权；
-- `zixinova_account_status` 改为基于 token 有效性（introspection）判定是否已授权，
+- `zixinova_account_status` 改为调 `GET /api/oauth2/account` 判定是否已授权，
   **不再探测用户名是否存在**（防账号枚举）；
 - `--public --oauth` 组合（公网端点）：3 个匿名只读工具保持可用且无需 token，
   账号类工具保留在 tools/list 但必须携带 Bearer token（公网服务器不保存任何凭据，
@@ -115,8 +128,10 @@ ZIXINOVA_AUTH_MODE=oauth uv run zixinova-mcp --http
 ZIXINOVA_AUTH_MODE=oauth uv run zixinova-mcp --http --public
 ```
 
-平台侧 OAuth 端点/scope/client_id 契约以 [docs/PLATFORM-CONTRACT.md](docs/PLATFORM-CONTRACT.md)
-为准（平台 worker：item 70，分支 `feat/oauth21-mcp-authz`；待确认项集中在 config.py）。
+平台侧 OAuth 端点/scope/client_id 契约**已确认**（2026-12-16，平台分支
+`feat/oauth21-mcp-authz`），结论以 [docs/PLATFORM-CONTRACT.md](docs/PLATFORM-CONTRACT.md)
+为准；端点常量集中在 `src/zixinova_mcp/config.py`。client_id 为平台幂等预置的
+固定 public client `zixinova-mcp`，MCP 不实现 RFC 7591 动态注册。
 
 环境变量（均已在 config.py 定义，实测有效）：
 
@@ -129,7 +144,7 @@ ZIXINOVA_AUTH_MODE=oauth uv run zixinova-mcp --http --public
 | `ZIXINOVA_CRED_BACKEND` / `ZIXINOVA_CREDS_DIR` | `auto` / `~/.zixinova-mcp` | 凭据后端（auto/keychain/file）与降级目录 |
 | `ZIXINOVA_PUBLIC_MODE` | 关闭 | 设为 `1` 或加 `--public` 参数：公网匿名只读模式（3 个白名单工具，禁用全部账号/凭据路径） |
 | `ZIXINOVA_AUTH_MODE` | 关闭 | 设为 `oauth` 或加 `--oauth` 参数：OAuth 2.1 + PKCE 授权模式（账号工具不收密码，token 走 Keychain / Bearer 头） |
-| `ZIXINOVA_OAUTH_CLIENT_ID` | `zixinova-mcp` | OAuth client_id（待平台契约确认） |
+| `ZIXINOVA_OAUTH_CLIENT_ID` | `zixinova-mcp` | OAuth client_id（平台已预置固定 public client，一般无需覆盖） |
 | `ZIXINOVA_OAUTH_CALLBACK_PORT` | `8642` | OAuth 回环回调固定端口（redirect_uri 为精确白名单值 `http://127.0.0.1:8642/oauth/callback`，平台侧需加白） |
 
 远程托管（与 zixinova.com 同域 `/mcp`）需 Owner 批准后由 DevOps 执行，当前 MVP 以 stdio + 本地/自托管 HTTP 为主。
@@ -172,7 +187,7 @@ stdio 与 HTTP 双传输的 `initialize` / `tools/list` / `tools/call` 实测命
 
 典型调用顺序（server instructions 同口径）：`zixinova_open_official` → `zixinova_account_status` 判定新/老用户 →（新用户）`zixinova_register` /（老用户）`zixinova_login` → `zixinova_list_models` 比价 → `zixinova_create_api_key` → `zixinova_get_integration_guide`。
 
-> 上表为默认模式（既非 public 也非 oauth）的工具形态。`--oauth` 模式下工具名不变但形态不同：`zixinova_register` 只返回官方注册页引导（无参数、无副作用），`zixinova_login` 发起浏览器 OAuth 授权（无参数），`zixinova_account_status` 无参数且基于 token introspection 判定（不再有 `check_username`），6 个账号工具在无有效 token 时返回结构化 `AUTH_REQUIRED` / `AUTH_EXPIRED` 引导；工具参数中永远没有用户名/密码/验证码/API Key 明文。详见上文「OAuth 模式」一节。
+> 上表为默认模式（既非 public 也非 oauth）的工具形态。`--oauth` 模式下工具名不变但形态不同：`zixinova_register` 只返回官方注册页引导（无参数、无副作用），`zixinova_login` 发起浏览器 OAuth 授权（无参数），`zixinova_account_status` 无参数且调 `GET /api/oauth2/account` 判定（不再有 `check_username`），6 个账号工具在无有效 token 时返回结构化 `AUTH_REQUIRED` / `AUTH_EXPIRED` 引导，上游走 `/api/oauth2/account*` 受保护资源端点；工具参数中永远没有用户名/密码/验证码/API Key 明文。详见上文「OAuth 模式」一节。
 
 ## 安全设计（凭据永不进入模型上下文）
 

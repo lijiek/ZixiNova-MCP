@@ -124,18 +124,32 @@ def public_mode(argv: list[str] | None = None) -> bool:
 # Do not scatter new OAuth endpoints elsewhere.
 ENV_OAUTH_MODE = "ZIXINOVA_AUTH_MODE"
 ENV_OAUTH_CLIENT_ID = "ZIXINOVA_OAUTH_CLIENT_ID"
-# Platform contract (coordinator msg_0292c16b1eca, 2026-12-16): scopes are
-# mcp:read / account:read / account:write; tokens are opaque and validated
-# via introspection; authorization codes are one-time, TTL <= 300s; only
-# S256 is accepted (plain rejected); redirect_uri is an EXACT whitelist.
-# Still TODO(platform-contract): the registered client_id, token/introspect
-# response field names, introspect auth (see docs/PLATFORM-CONTRACT.md).
+# Platform contract (coordinator msg_0292c16b1eca, 2026-12-16; finalized on
+# the TokenNexus branch feat/oauth21-mcp-authz): scopes are mcp:read /
+# account:read / account:write; tokens are opaque; authorization codes are
+# one-time, TTL <= 300s; only S256 is accepted (plain rejected);
+# redirect_uri is an EXACT whitelist. The client_id is a FIXED public client
+# pre-provisioned idempotently by the platform ("zixinova-mcp") — MCP does
+# NOT implement RFC 7591 dynamic registration. The platform's RS never needs
+# to call introspection (confirmed 2026-12-16): MCP does not call
+# /oauth/introspect in any tool path (the helper stays in oauth_client.py
+# unused; OAUTH_INTROSPECT_PATH is kept only for reference).
 DEFAULT_OAUTH_CLIENT_ID = "zixinova-mcp"
 DEFAULT_OAUTH_SCOPES = "mcp:read account:read account:write"
-OAUTH_AUTHORIZE_PATH = "/oauth/authorize"    # TODO(platform-contract)
-OAUTH_TOKEN_PATH = "/oauth/token"            # TODO(platform-contract)
-OAUTH_INTROSPECT_PATH = "/oauth/introspect"  # TODO(platform-contract)
+OAUTH_AUTHORIZE_PATH = "/oauth/authorize"
+OAUTH_TOKEN_PATH = "/oauth/token"
+OAUTH_INTROSPECT_PATH = "/oauth/introspect"  # unused by MCP (see above)
 OAUTH_CALLBACK_PATH = "/oauth/callback"
+
+# --- OAuth 2.1 protected-resource endpoints (platform contract, confirmed) ---
+# OAuth access tokens (oat_) must ONLY hit these dedicated endpoints; the
+# dashboard auth chain (/api/token/*, /api/user/self) only accepts login
+# session JWT / pat_ tokens + New-Api-User headers and ALWAYS 401s an oat_.
+# Auth: Authorization: Bearer <oat_> only — no New-Api-User header, no
+# pagination params; responses carry Cache-Control: no-store.
+OAUTH_ACCOUNT_PATH = "/api/oauth2/account"          # GET  (account:read)
+OAUTH_ACCOUNT_KEYS_PATH = "/api/oauth2/account/keys"  # POST (account:write);
+# DELETE {OAUTH_ACCOUNT_KEYS_PATH}/:id revokes a key (account:write).
 # The platform whitelists redirect_uri EXACTLY, so the callback uses a fixed
 # loopback port (override with ZIXINOVA_OAUTH_CALLBACK_PORT if taken).
 OAUTH_CALLBACK_HOST = "127.0.0.1"

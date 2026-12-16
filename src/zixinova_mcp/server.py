@@ -39,7 +39,11 @@ from pydantic import Field
 from . import audit, config, loopback, oauth_client
 from .keychain import CredentialStore
 from .redact import SafeToolError, mask_key, redact_dict, redact_exception, redact_text, redact_value
-from .zix_api import UnauthorizedError, ZixiNovaClient
+from .zix_api import (
+    InsufficientScopeError,
+    UnauthorizedError,
+    ZixiNovaClient,
+)
 
 INSTRUCTIONS = """\
 ZixiNova (智信创达) 官方 MCP / official ZixiNova MCP server.
@@ -103,8 +107,8 @@ ZixiNova (智信创达) 官方 MCP / official ZixiNova MCP server — OAuth 2.1 
    密码只在平台官方页面输入（绝不进入对话、不经过本 MCP 进程），授权回调到本机
    127.0.0.1 回调地址，token 只存本机 Keychain。
 4. zixinova_register — OAuth 无法替代注册：返回官方注册页链接，引导用户自行注册。
-5. zixinova_account_status — 基于 token 有效性 (introspection) 判断是否已授权，
-   不探测用户名是否存在。
+5. zixinova_account_status — 调平台 OAuth 2.1 受保护资源端点 /api/oauth2/account
+   判断是否已授权，不探测用户名是否存在。
 6. zixinova_create_api_key / zixinova_list_api_keys / zixinova_revoke_api_key —
    需要有效授权 (本地 Keychain token 或 MCP Authorization: Bearer 头)。
 7. zixinova_get_integration_guide — 拿到 Key 后给出各客户端配置片段。
@@ -154,6 +158,48 @@ def _outcome_from_result(res: Any) -> tuple[str, str | None]:
         "timeout": "aborted",
         "needs_confirmation": "denied",
     }.get(status, "success"), error_code
+
+
+def _insufficient_scope_result(required_scope: str | None) -> dict[str, Any]:
+    """Structured INSUFFICIENT_SCOPE result (platform 403 insufficient_scope).
+
+    Names the missing scope and points at re-authorization and the console;
+    never leaks upstream internals.
+    """
+    return {
+        "status": "error",
+        "error_code": "INSUFFICIENT_SCOPE",
+        "required_scope": required_scope,
+        "message": (
+            "当前授权缺少所需的 OAuth scope"
+            + (f"（需要 {required_scope}）" if required_scope else "")
+            + "。请调用 zixinova_login 重新授权并勾选相应权限 / the current "
+            "grant is missing a required OAuth scope; call zixinova_login "
+            "to re-authorize with the needed scope."
+        ),
+        "official_urls": {
+            "login": config.OFFICIAL_URLS["login"],
+            "console_tokens": config.OFFICIAL_URLS["console_tokens"],
+        },
+    }
+
+
+def _oauth_endpoint_error(exc: BaseException,
+                          required_scope: str | None) -> dict[str, Any] | None:
+    """Map oauth2 protected-resource errors to structured tool results.
+
+    Platform 401 invalid_token -> AUTH_EXPIRED (re-auth guidance); platform
+    403 insufficient_scope -> structured INSUFFICIENT_SCOPE naming the
+    missing scope. Other errors return None (caller handles via _err()).
+    """
+    if isinstance(exc, UnauthorizedError):
+        return _auth_guidance_result(
+            oauth_client.AUTH_EXPIRED,
+            "平台判定当前授权已失效 (AUTH_EXPIRED)。请调用 zixinova_login 重新授权。",
+        )
+    if isinstance(exc, InsufficientScopeError):
+        return _insufficient_scope_result(required_scope or exc.scope)
+    return None
 
 
 def _auth_guidance_result(code: str, message: str) -> dict[str, Any]:
@@ -990,11 +1036,13 @@ def build_server(public: bool | None = None, oauth: bool | None = None) -> MCPSe
         @server.tool(
             name="zixinova_account_status",
             description=(
-                "检查智信创达 (ZixiNova) 授权状态 (OAuth 模式)：基于本机保存的 token 或 "
-                "MCP Authorization: Bearer 头判定已授权/未授权；通过 token 有效性 "
-                "(introspection) 判断，不探测用户名是否存在 (防账号枚举)。未授权返回 "
-                "AUTH_REQUIRED 并附授权引导。Check ZixiNova authorization status via "
-                "token introspection; never probes whether a username exists. "
+                "检查智信创达 (ZixiNova) 授权状态 (OAuth 模式)：用本机保存的 token 或 "
+                "MCP Authorization: Bearer *** 调平台 OAuth 2.1 受保护资源端点 "
+                "/api/oauth2/account 判断授权是否有效，不探测用户名是否存在 "
+                "(防账号枚举)。未授权返回 AUTH_REQUIRED 并附授权引导；token 失效返回 "
+                "AUTH_EXPIRED。Check ZixiNova authorization status via the platform "
+                "OAuth 2.1 protected-resource endpoint; never probes whether a "
+                "username exists. "
             ) + _kw_common(),
         )
         def zixinova_account_status() -> dict[str, Any]:
@@ -1004,29 +1052,26 @@ def build_server(public: bool | None = None, oauth: bool | None = None) -> MCPSe
             token, source = guard
             client.set_access_token(token)
             try:
-                # Introspection first (platform contract: /oauth/introspect);
-                # when the endpoint is unavailable fall back to the session
-                # check only. No username-existence probe in oauth mode.
-                info = oauth_client.introspect_token(token)
-                if info is not None and info.get("active") is False:
-                    return _auth_guidance_result(
-                        oauth_client.AUTH_EXPIRED,
-                        "平台判定当前授权已失效 (AUTH_EXPIRED)。请调用 zixinova_login 重新授权。",
-                    )
-                user = client.user_self()
-            except UnauthorizedError:
-                return _auth_guidance_result(
-                    oauth_client.AUTH_EXPIRED,
-                    "平台判定当前授权已失效 (AUTH_EXPIRED)。请调用 zixinova_login 重新授权。",
-                )
+                # Platform contract (confirmed 2026-12-16): the oauth token is
+                # validated by calling the protected resource itself — MCP
+                # never calls /oauth/introspect (RS-side introspection is
+                # optional and MCP has no introspection secret). No
+                # username-existence probe in oauth mode.
+                account = client.oauth_account()
             except Exception as exc:  # noqa: BLE001
+                mapped = _oauth_endpoint_error(exc, "account:read")
+                if mapped is not None:
+                    return mapped
                 return _err(exc)
             result: dict[str, Any] = {
                 "status": "ok",
                 "account_state": "logged_in",
-                "logged_in_as": user.get("username") or "(unknown)",
+                "logged_in_as": account.get("username") or "(unknown)",
                 "token_source": source,
+                "source": "oauth2",
             }
+            if account.get("quota") is not None:
+                result["quota"] = account.get("quota")
             if not public:
                 result["credential_backend"] = creds.backend
                 warning = creds.backend_warning()
@@ -1079,12 +1124,15 @@ def build_server(public: bool | None = None, oauth: bool | None = None) -> MCPSe
             if stored and not oauth_client.token_expired(stored):
                 client.set_access_token(stored["access_token"])
                 try:
-                    user = client.user_self()
+                    # Validate via the oauth2 protected resource (an oat_
+                    # token is never accepted on /api/user/self).
+                    account = client.oauth_account()
                     return {
                         "status": "ok",
                         "already_authorized": True,
-                        "logged_in_as": user.get("username"),
+                        "logged_in_as": account.get("username"),
                         "expires_at": stored.get("expires_at"),
+                        "source": "oauth2",
                         "message": "已有有效授权，无需重复授权。",
                     }
                 except UnauthorizedError:
@@ -1144,18 +1192,17 @@ def build_server(public: bool | None = None, oauth: bool | None = None) -> MCPSe
             token, _source = guard
             client.set_access_token(token)
             try:
-                created = client.create_token(name)
-                token_id = created.get("id")
-                full_key = (
-                    client.fetch_token_key(int(token_id)) if token_id is not None else ""
-                )
-            except UnauthorizedError:
-                return _auth_guidance_result(
-                    oauth_client.AUTH_EXPIRED,
-                    "平台判定当前授权已失效 (AUTH_EXPIRED)。请调用 zixinova_login 重新授权。",
-                )
+                # Platform contract: POST /api/oauth2/account/keys; the FULL
+                # key comes back in the creation response exactly once (no
+                # separate key-fetch endpoint exists for oauth tokens).
+                created = client.oauth_create_key(name)
             except Exception as exc:  # noqa: BLE001
+                mapped = _oauth_endpoint_error(exc, "account:write")
+                if mapped is not None:
+                    return mapped
                 return _err(exc)
+            token_id = created.get("id")
+            full_key = str(created.get("key") or "")
             if not full_key:
                 return {"status": "error",
                         "error": "平台未返回完整 Key；请到控制台 Token 页查看。"}
@@ -1169,6 +1216,7 @@ def build_server(public: bool | None = None, oauth: bool | None = None) -> MCPSe
                 "id": token_id,
                 "name": name,
                 "api_key_masked": mask_key(full_key),
+                "source": "oauth2",
                 "next": "调用 zixinova_get_integration_guide 获取接入配置片段。",
             }
             if deliver_full_key and not public:
@@ -1202,7 +1250,7 @@ def build_server(public: bool | None = None, oauth: bool | None = None) -> MCPSe
         )
         def zixinova_list_api_keys(
             show_full_key: Annotated[bool, Field(
-                description="本地模式下是否通过本地回环页面展示某个 Key 的完整值 (默认 false 只显示掩码；公网端点不支持)",
+                description="OAuth 模式下平台只在创建时返回一次完整 Key，列举永远只有掩码 (此参数仅为兼容保留)",
             )] = False,
         ) -> dict[str, Any]:
             guard = _oauth_guard()
@@ -1211,13 +1259,14 @@ def build_server(public: bool | None = None, oauth: bool | None = None) -> MCPSe
             token, _source = guard
             client.set_access_token(token)
             try:
-                tokens = client.list_tokens()
-            except UnauthorizedError:
-                return _auth_guidance_result(
-                    oauth_client.AUTH_EXPIRED,
-                    "平台判定当前授权已失效 (AUTH_EXPIRED)。请调用 zixinova_login 重新授权。",
-                )
+                # Platform contract: keys come from GET /api/oauth2/account
+                # (api_keys array, max 100, id desc, masked_key only — the
+                # platform never returns full keys on this endpoint).
+                tokens = client.oauth_list_keys()
             except Exception as exc:  # noqa: BLE001
+                mapped = _oauth_endpoint_error(exc, "account:read")
+                if mapped is not None:
+                    return mapped
                 return _err(exc)
             keys = [
                 {
@@ -1225,29 +1274,23 @@ def build_server(public: bool | None = None, oauth: bool | None = None) -> MCPSe
                     "name": t.get("name"),
                     "status": "enabled" if t.get("status", 1) == 1 else "disabled",
                     "created_time": t.get("created_time"),
-                    "api_key_masked": mask_key(str(t.get("key") or "")),
+                    "api_key_masked": t.get("masked_key")
+                    or mask_key(str(t.get("key") or "")),
                 }
                 for t in tokens
             ]
             result: dict[str, Any] = {
                 "status": "ok", "count": len(keys), "keys": redact_value(keys),
+                "source": "oauth2",
             }
-            if show_full_key and tokens and not public:
-                first = tokens[0]
-                try:
-                    full_key = client.fetch_token_key(first.get("id"))
-                except Exception as exc:  # noqa: BLE001
-                    return _err(exc)
-                if full_key:
-                    delivery = loopback.display_secret(
-                        title=f"API Key {first.get('name') or first.get('id')} (仅显示一次)",
-                        secret=full_key,
-                        timeout=config.human_timeout(),
-                    )
-                    result["full_key_delivery"] = (
-                        "delivered_via_loopback_page" if delivery["delivered"]
-                        else "loopback_timeout_full_key_stored_locally"
-                    )
+            if show_full_key:
+                # The oauth2 account endpoint never carries full keys; the
+                # full key exists only in the one-time creation response.
+                result["full_key_delivery"] = (
+                    "OAuth 模式下平台不在列举响应中提供完整 Key：完整 Key 仅在创建时"
+                    "返回一次，请到官方控制台查看 / the platform only returns the "
+                    f"full key once at creation; see {config.OFFICIAL_URLS['console_tokens']}."
+                )
             return redact_dict(result)
 
         @server.tool(
@@ -1279,13 +1322,12 @@ def build_server(public: bool | None = None, oauth: bool | None = None) -> MCPSe
             token, _source = guard
             client.set_access_token(token)
             try:
-                client.delete_token(key_id)
-            except UnauthorizedError:
-                return _auth_guidance_result(
-                    oauth_client.AUTH_EXPIRED,
-                    "平台判定当前授权已失效 (AUTH_EXPIRED)。请调用 zixinova_login 重新授权。",
-                )
+                # Platform contract: DELETE /api/oauth2/account/keys/:id.
+                client.oauth_revoke_key(key_id)
             except Exception as exc:  # noqa: BLE001
+                mapped = _oauth_endpoint_error(exc, "account:write")
+                if mapped is not None:
+                    return mapped
                 return _err(exc)
             audit.log_event("key_revoked", tool="revoke_api_key", outcome="success",
                             confirm=True, target=str(key_id))
@@ -1293,6 +1335,7 @@ def build_server(public: bool | None = None, oauth: bool | None = None) -> MCPSe
                 "status": "ok",
                 "revoked": True,
                 "id": key_id,
+                "source": "oauth2",
                 "message": f"API Key {key_id} 已吊销。如需继续接入请用 zixinova_create_api_key 新建。",
             }
 

@@ -17,6 +17,16 @@ Verified upstream facts (PRD §7, re-verified against production 2026-12-15):
   POST /api/token/:id/key     fetch the full key of a token
   DELETE /api/token/:id       delete/revoke a token
 
+OAuth 2.1 protected-resource endpoints (platform contract, confirmed
+2026-12-16 — oat_ access tokens are ONLY accepted here; the dashboard
+chain above always 401s them and requires a login-session JWT / pat_ plus
+New-Api-User):
+  GET    /api/oauth2/account            account info + api_keys (masked)
+  POST   /api/oauth2/account/keys       create a key (full key returned ONCE)
+  DELETE /api/oauth2/account/keys/:id   revoke a key
+Auth: Authorization: Bearer <oat_> only (no New-Api-User header, no
+pagination params); responses carry Cache-Control: no-store.
+
 Sensitive values (passwords, verification codes, keys, tokens) are never
 stored in instance state exposed to callers; results pass through redaction
 in server.py before reaching the model.
@@ -57,6 +67,54 @@ class UnauthorizedError(SafeToolError):
                 "请重新登录后重试 (oauth 模式请重新授权 / re-authorize in oauth mode)."
             ),
             error_code="AUTH_EXPIRED",
+        )
+
+
+class InsufficientScopeError(SafeToolError):
+    """Platform 403 ``{"error": "insufficient_scope"}`` on an oauth2 endpoint.
+
+    ``scope`` carries the scope the called operation requires (from the
+    platform payload when present, otherwise filled in by the caller);
+    server.py maps this to a structured INSUFFICIENT_SCOPE result that names
+    the missing scope and points at re-authorization.
+    """
+
+    def __init__(self, scope: str | None = None):
+        self.scope = scope
+        super().__init__(
+            "当前授权缺少所需的 OAuth scope (insufficient_scope)"
+            + (f"：{scope}" if scope else "")
+            + "；请重新授权并勾选相应权限 / the current grant is missing a "
+            "required OAuth scope; re-authorize with the needed scope.",
+            error_code="INSUFFICIENT_SCOPE",
+        )
+
+
+class KeyLimitExceededError(SafeToolError):
+    """Platform 400 ``{"error": "limit_exceeded"}`` on key creation.
+
+    Structured KEY_LIMIT_EXCEEDED: the account hit the platform key quota;
+    the user should clean up unused keys in the official console first.
+    """
+
+    def __init__(self):
+        super().__init__(
+            "平台返回 limit_exceeded：账号 API Key 数量已达上限。请到官方控制台"
+            "清理不再使用的 Key 后重试 / the account hit the platform API key "
+            f"limit; revoke unused keys in the console first "
+            f"({config.OFFICIAL_URLS['console_tokens']}).",
+            error_code="KEY_LIMIT_EXCEEDED",
+        )
+
+
+class KeyNotFoundError(SafeToolError):
+    """Platform 404 ``{"error": "not_found"}``: key absent or not owned."""
+
+    def __init__(self):
+        super().__init__(
+            "未找到该 API Key（不存在或不属于当前账号）/ API key not found "
+            "(does not exist or belongs to another account).",
+            error_code="KEY_NOT_FOUND",
         )
 
 
@@ -264,3 +322,125 @@ class ZixiNovaClient:
     def delete_token(self, token_id: int) -> None:
         self.require_auth()
         self._unwrap(self._request("DELETE", f"/api/token/{token_id}"), "吊销 API Key")
+
+    # -- OAuth 2.1 protected-resource endpoints (platform contract) ----------
+    # OAuth access tokens (oat_) are ONLY accepted on /api/oauth2/account*;
+    # the dashboard chain above always 401s them. Bearer header only — no
+    # New-Api-User header, no pagination parameters. These methods are used
+    # exclusively by the oauth-mode tool handlers in server.py; the legacy
+    # (non-oauth) mode keeps calling the /api/token/ methods unchanged.
+    def _oauth_request(self, method: str, path: str,
+                       *, json_body: Any = None) -> Any:
+        """One request to an oauth2 protected-resource endpoint.
+
+        Error mapping (platform contract):
+          401 {"error":"invalid_token"}           -> UnauthorizedError
+             (server.py surfaces structured AUTH_EXPIRED / re-auth guidance)
+          403 {"error":"insufficient_scope"}      -> InsufficientScopeError
+          400 {"error":"limit_exceeded"}          -> KeyLimitExceededError
+          400 {"error":"invalid_request"}         -> SafeToolError (INVALID_REQUEST)
+          404 {"error":"not_found"}               -> KeyNotFoundError
+          >=500 {"error":"server_error"}          -> generic SafeToolError
+        The upstream error body is never forwarded verbatim.
+        """
+        self.require_auth()
+        url = f"{self.base_url}{path}"
+        headers: dict[str, str] = {
+            "Authorization": f"Bearer {self._access_token}",
+            "Accept": "application/json",
+        }
+        if json_body is not None:
+            headers["Content-Type"] = "application/json"
+        try:
+            resp = httpx.request(
+                method, url, json=json_body, headers=headers,
+                timeout=self.timeout,
+                follow_redirects=False,  # B-4: never follow redirects
+            )
+        except httpx.HTTPError as exc:
+            raise SafeToolError(
+                f"无法连接 ZixiNova 平台 ({self.base_url})，请检查网络后重试。"
+                f"upstream request failed: {type(exc).__name__}"
+            ) from None
+        if 300 <= resp.status_code < 400:
+            raise SafeToolError(
+                "ZixiNova 平台返回了重定向，已按安全策略拒绝 / upstream redirect "
+                "rejected by allowlist policy."
+            )
+        if resp.status_code == 401:
+            raise UnauthorizedError() from None
+        try:
+            payload = resp.json()
+        except ValueError:
+            payload = None
+        if resp.status_code >= 400:
+            err = payload.get("error") if isinstance(payload, dict) else None
+            if resp.status_code == 403 and err == "insufficient_scope":
+                raise InsufficientScopeError(
+                    scope=payload.get("scope")  # type: ignore[union-attr]
+                    if isinstance(payload, dict) else None,
+                ) from None
+            if resp.status_code == 400 and err == "limit_exceeded":
+                raise KeyLimitExceededError() from None
+            if resp.status_code == 400 and err == "invalid_request":
+                raise SafeToolError(
+                    "请求被平台拒绝 (invalid_request)：请检查参数（例如 Key 名称"
+                    "需 1-50 个字符）/ the platform rejected the request "
+                    "(invalid_request); check the parameters.",
+                    error_code="INVALID_REQUEST",
+                ) from None
+            if resp.status_code == 404 and err == "not_found":
+                raise KeyNotFoundError() from None
+            if resp.status_code >= 500:
+                raise SafeToolError(
+                    f"ZixiNova 平台暂时不可用 (HTTP {resp.status_code})，请稍后重试。"
+                )
+            raise SafeToolError(
+                f"ZixiNova 平台拒绝了该请求 (HTTP {resp.status_code})。"
+            ) from None
+        return payload
+
+    def oauth_account(self) -> dict[str, Any]:
+        """GET /api/oauth2/account (scope account:read).
+
+        Returns ``{"id", "username", "email", "group", "quota",
+        "api_keys": [...]}`` (api_keys max 100, id desc, masked_key only —
+        the platform never returns full keys here).
+        """
+        payload = self._oauth_request("GET", config.OAUTH_ACCOUNT_PATH)
+        return payload if isinstance(payload, dict) else {}
+
+    def oauth_list_keys(self) -> list[dict[str, Any]]:
+        """List keys via GET /api/oauth2/account (api_keys array)."""
+        keys = self.oauth_account().get("api_keys")
+        if not isinstance(keys, list):
+            return []
+        return [k for k in keys if isinstance(k, dict)]
+
+    def oauth_create_key(self, name: str, expired_time: int = -1) -> dict[str, Any]:
+        """POST /api/oauth2/account/keys (scope account:write).
+
+        ``name`` is required, 1-50 chars (validated locally first);
+        ``expired_time`` is unix seconds, -1 = never expires. The response
+        (201) carries the FULL key — ``{"id", "name", "key": "sk-..."}`` —
+        exactly once; callers must deliver it only via the local loopback
+        page (local mode) or reduce it to a mask (public mode).
+        """
+        self.require_auth()
+        cleaned = (name or "").strip()
+        if not cleaned or len(cleaned) > 50:
+            raise SafeToolError(
+                "Key 名称必填且长度需在 1-50 个字符 / key name is required "
+                "and must be 1-50 characters.",
+                error_code="INVALID_REQUEST",
+            )
+        payload = self._oauth_request(
+            "POST", config.OAUTH_ACCOUNT_KEYS_PATH,
+            json_body={"name": cleaned, "expired_time": int(expired_time)},
+        )
+        return payload if isinstance(payload, dict) else {}
+
+    def oauth_revoke_key(self, key_id: int) -> None:
+        """DELETE /api/oauth2/account/keys/:id (scope account:write)."""
+        self._oauth_request(
+            "DELETE", f"{config.OAUTH_ACCOUNT_KEYS_PATH}/{int(key_id)}")
