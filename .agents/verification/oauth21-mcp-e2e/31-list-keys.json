@@ -1,0 +1,24 @@
+{
+  "is_error": false,
+  "payload": {
+    "status": "ok",
+    "count": 2,
+    "keys": [
+      {
+        "id": 1881,
+        "name": "mcp-e2e-item66-b",
+        "status": "enabled",
+        "created_time": 1797401173,
+        "api_key_masked": "Z45A**********c9R7"
+      },
+      {
+        "id": 1880,
+        "name": "mcp-e2e-item66-a",
+        "status": "enabled",
+        "created_time": 1797401173,
+        "api_key_masked": "C5NU**********7rdS"
+      }
+    ],
+    "source": "oauth2"
+  }
+}

@@ -1,0 +1,138 @@
+{
+  "runs": "A/B/C/D1/D3 from run2; D2/D4/Z continuation after a /oauth/revoke 429 rate-limit backoff",
+  "total": 26,
+  "passed": 26,
+  "failed": 0,
+  "results": [
+    {
+      "name": "A.tools_list",
+      "ok": true,
+      "detail": "9 tools: zixinova_account_status, zixinova_create_api_key, zixinova_get_integration_guide, zixinova_list_api_keys, zixinova_list_models, zixinova_login, zixinova_open_official, zixinova_register, zixinova_revoke_api_key"
+    },
+    {
+      "name": "B.mcp_authorize_url",
+      "ok": true,
+      "detail": "client_id=zixinova-mcp method=S256 redirect_uri=http://127.0.0.1:8642/oauth/callback scope=mcp:read account:read account:write challenge=a-Im7v...IiEc (len=43)"
+    },
+    {
+      "name": "B.authorize_page_reachable",
+      "ok": true,
+      "detail": "GET authorize (via forwarder) -> 200"
+    },
+    {
+      "name": "B.consent_approve",
+      "ok": true,
+      "detail": "POST /api/oauth/authorize decision=approve -> 200, redirect_to=yes"
+    },
+    {
+      "name": "B.loopback_callback",
+      "ok": true,
+      "detail": "GET http://127.0.0.1:8642/oauth/callback -> 200 (MCP one-time state accepted)"
+    },
+    {
+      "name": "B.mcp_login_authorized",
+      "ok": true,
+      "detail": "authorized=True expires_at=1797404827.0 credential_backend=file err=False"
+    },
+    {
+      "name": "B.token_stored_by_mcp",
+      "ok": true,
+      "detail": "credentials.json oauth_access_token=oat_rf...F4z4 (len=47)"
+    },
+    {
+      "name": "D1.register_readonly_client",
+      "ok": true,
+      "detail": "status=201 client_id=kz88xyDFWAIDg4qhhO6U8NMIJDl7ER4R scope=mcp:read"
+    },
+    {
+      "name": "D1.readonly_token_issued",
+      "ok": true,
+      "detail": "scope=mcp:read access_token=oat_wY...1BSc (len=47)"
+    },
+    {
+      "name": "D1.create_insufficient_scope",
+      "ok": true,
+      "detail": "error_code=INSUFFICIENT_SCOPE required_scope=account:write"
+    },
+    {
+      "name": "D1.status_with_readonly_token",
+      "ok": true,
+      "detail": "status=error state=None error_code=INSUFFICIENT_SCOPE (raw observation, see report)"
+    },
+    {
+      "name": "D2.revoke",
+      "ok": true,
+      "detail": "POST /oauth/revoke -> 200"
+    },
+    {
+      "name": "D2.revoked_token_auth_expired",
+      "ok": true,
+      "detail": "error_code=AUTH_EXPIRED msg=平台判定当前授权已失效 (AUTH_EXPIRED)。请调用 zixinova_login 重新授权。"
+    },
+    {
+      "name": "D3.oat_on_api_token_401",
+      "ok": true,
+      "detail": "GET /api/token/?p=1&size=100 with oat_ -> 401 {\"code\":\"ACCESS_TOKEN_LEGACY_RETIRED\",\"message\":\"Legacy access tokens have been retired. Create a new access token in se"
+    },
+    {
+      "name": "D3.oat_on_user_self_401",
+      "ok": true,
+      "detail": "GET /api/user/self with oat_ -> 401"
+    },
+    {
+      "name": "D4.create_key_direct",
+      "ok": true,
+      "detail": "status=201 id=1885 key=sk-60yk6...MJGS (len=51)"
+    },
+    {
+      "name": "D4.sk_on_oauth_401",
+      "ok": true,
+      "detail": "GET /api/oauth2/account with sk- -> 401"
+    },
+    {
+      "name": "D4.cleanup_d4_key",
+      "ok": true,
+      "detail": "DELETE /api/oauth2/account/keys/1885 -> 200"
+    },
+    {
+      "name": "D4.cleanup_fresh_token",
+      "ok": true,
+      "detail": "POST /oauth/revoke -> 200"
+    },
+    {
+      "name": "Z.forwarder_oauth2_bearer_only",
+      "ok": true,
+      "detail": "9 /api/oauth2/* requests from MCP; Bearer present=True; New-Api-User absent=True"
+    },
+    {
+      "name": "Z.forwarder_no_new_api_user_anywhere",
+      "ok": true,
+      "detail": "12 MCP-originated requests total; New-Api-User never sent by MCP"
+    },
+    {
+      "name": "C1.account_status",
+      "ok": true,
+      "detail": "{\"status\": \"ok\", \"account_state\": \"logged_in\", \"logged_in_as\": \"c61c\", \"token_source\": \"local_keychain\", \"source\": \"oauth2\", \"quota\": 100000000, \"credential_backend\": \"file\", \"storage_warning\": \"macOS Keychain unavailable; credentials fall back to a 0600 plaintext file at /tmp/zx-oauth21-e2e-creds/c"
+    },
+    {
+      "name": "C2.list_keys",
+      "ok": true,
+      "detail": "count=2 source=oauth2"
+    },
+    {
+      "name": "C3.create_key_masked",
+      "ok": true,
+      "detail": "id=1883 masked=sk-Ps8...F9lD (masked) full_key_in_result=none"
+    },
+    {
+      "name": "C4.create_key_loopback_delivery",
+      "ok": true,
+      "detail": "delivery_note=已在本地回环页面展示，请确认已复制保存 / shown on the local loopback page; copy it now."
+    },
+    {
+      "name": "C5.list_after_create",
+      "ok": true,
+      "detail": "names=['mcp-e2e-item66-b-r2', 'mcp-e2e-item66-a-r2', 'mcp-e2e-item66-b', 'mcp-e2e-item66-a'] full_key_leak=False"
+    }
+  ]
+}

@@ -434,3 +434,155 @@ $ uv run pytest -q
 进程占用 127.0.0.1:8642 而 skip（常量断言保留，仅活绑定部分 skip）。**平台 worker
 结束后该监听进程已自行退出**（复验 `lsof -iTCP:8642 -sTCP:LISTEN` 为空，测试随后
 真实通过：`112 passed`）。测试语义未放宽。
+
+## 21. OAuth 2.1 端到端真机联调（真实 MCP 客户端 → 真实测试站平台，item 66 收口）
+
+日期：2026-12-16；commit 基线：`Orca/redhorse @ 2007f98`。被测平台：OAuth 2.1 AS
+测试站 `http://47.82.158.179:8080`（v1.0.7，`feat/oauth21-mcp-authz` 部署版）。
+本节是 §20 的真机补全：§20 为 mock/pytest 级验证，本节用**真实 MCP 客户端**
+（官方 mcp SDK `ClientSession` over stdio）驱动真实 `zixinova-mcp` server
+（`ZIXINOVA_AUTH_MODE=oauth`）打**真实测试站**。证据与脚本：
+`.agents/verification/oauth21-mcp-e2e/`（结论表 `RESULTS.md`，26/26 通过）。
+
+### 21.1 测试站接入（allowlist 未放宽、零 src 改动）
+
+B-4 allowlist 不接受公网 http 地址：按仓库既有的本地不安全开关
+（`ZIXINOVA_ALLOW_INSECURE_LOCAL_BASE=1` + `ZIXINOVA_API_BASE=http://127.0.0.1:18080`），
+在回环端口 18080 起记录型 TCP 转发器指向测试站。**没有放宽 allowlist 到任意主机**。
+两个真机事实：① 平台对 `Host` 为回环地址的请求直接 RST，转发器改写 Host 后正常；
+② 转发器同时构成 MCP 真实线路证据（见 21.3）。
+
+### 21.2 授权闭环（真实 MCP 驱动，非 token 注入）
+
+MCP 子进程 `$BROWSER` 指向捕获脚本（环境变量方案，不改 src）：`zixinova_login`
+真实调用后，MCP 启动 127.0.0.1:8642 一次性回调并产出 authorize URL
+（client_id=zixinova-mcp、S256、redirect_uri 精确匹配白名单）；驱动脚本以测试用户
+（item61 E2E 预置账号，密码仅经环境变量）走平台机器可读同意路径
+`POST /api/oauth/authorize decision=approve`（用 MCP 自己的 state/challenge），
+GET redirect_to 命中 MCP 回调（一次性 state 通过），**MCP 用自己的 code_verifier
+完成 `/oauth/token` 兑换并自行入库**（file 后端 0600）。`zixinova_login` 返回
+`authorized=true`。随后 `zixinova_account_status`（logged_in，c61c，source=oauth2）、
+`zixinova_list_api_keys`（平台 masked_key）、`zixinova_create_api_key`（掩码返回 +
+本地回环页一次性交付）全部经 MCP 协议真实通过。
+
+### 21.3 MCP 线路证据（转发器 tap，`70-forwarder-tap-summary.json`）
+
+MCP 发出的 12 条请求中 9 条 `/api/oauth2/*` **全部** `Authorization: Bearer oat_…`
+且**零 `New-Api-User` 头**、无分页参数；`POST /oauth/token` 由 MCP 进程内完成。
+
+### 21.4 错误路径（真实打平台）
+
+- mcp:read-only token（动态注册 client，201）调 create → 403 `insufficient_scope`
+  → MCP `INSUFFICIENT_SCOPE`（required_scope=account:write）；调 account_status →
+  403（mcp:read 不覆盖 account:read，MCP 如实映射，属契约内行为）。
+- `POST /oauth/revoke` 200 后同 token → 401 `invalid_token` → MCP `AUTH_EXPIRED`。
+- oat_ 直打 `GET /api/token/?p=1&size=100` 与 `GET /api/user/self` → 401
+  （body 为结构化 `ACCESS_TOKEN_LEGACY_RETIRED`）——OAuth 与仪表盘凭据双向隔离；
+  仪表盘 `sk-` key 直打 `GET /api/oauth2/account` → 401。
+
+### 21.5 安全与遗留
+
+- 证据目录正则扫描（完整 sk-/oat_/ort_ token、password 赋值、私钥块）0 命中；
+  所有 token/key 只保留前 6+后 4 位。MCP 审计日志样例（38 行 JSONL）零凭据字段。
+- 测试站遗留（供清理）：c61c 名下 4 个测试 Key（mcp-e2e-item66-a/b 及 -r2，id
+  1880/1881/1883/1884）、2 个 mcp:read-only oauth client（token 已 revoke）、
+  2 个主授权 oat_ token（expires_in=3600 自然过期）。无破坏性操作。
+
+### 21.6 观察项（非缺陷）
+
+1. 平台对 Host 为回环地址的 HTTP 请求直接 RST（转发器须改写 Host）。
+2. `POST /oauth/revoke` 短时重复调用会 429 限流（退避后成功；与平台 70-ratelimit
+   证据一致）。
+3. 仪表盘链对 oat_ 的 401 body 为结构化 `ACCESS_TOKEN_LEGACY_RETIRED`（契约只
+   约定必然 401，实际语义更明确，无冲突）。
+4. 本联调未发现需要改代码的缺陷（MCP 侧与平台侧）。
+
+## 22. WorkBuddy 插件化与远程端点复核（本机本地市场）
+
+> 2026-12-16。目标：把 ZixiNova-MCP 打包为 WorkBuddy 插件（本地市场 `workbuddy-plugins-local`），
+> 支持"说接入 ZixiNova-MCP → 搜索并推荐安装"。只做本机本地市场，未发布公网。
+> 未改 `src/zixinova_mcp/**`、`tests/`、`~/.workbuddy/mcp.json`、`~/.workbuddy/settings.json`。
+
+### 22.1 插件产物（官方 plugin-creator 流程）
+
+- 路径：`~/.workbuddy/plugins/marketplaces/workbuddy-plugins-local/zixinova-mcp/`
+- 结构：`.codebuddy-plugin/plugin.json`、`mcp.json`、`skills/zixinova/SKILL.md`、
+  `ai.workbuddy/assets/{icon.png(512×512), logo.svg}`、`README.md`
+- 展示名：zh「智信创达模型接入」/ en「ZixiNova Model Access」；连接器 `zixinova`（id
+  `zixinova-mcp.zixinova`，provider `zixinova`，无授权）
+- `mcp.json`（按 references/components.md 约定，`streamable-http`、仅 type/url、
+  **不带 timeout**——插件 mcp.json 规范不支持该字段，任务描述中的 `streamableHttp`/timeout 写法
+  属宿主 `~/.workbuddy/mcp.json` 方言，未采用）：
+  `{"type":"streamable-http","url":"https://zixinova.com/api/mcp"}`
+
+### 22.2 validate / register 真实输出
+
+- `validate_plugin.py` → `✅ Plugin "zixinova-mcp" is valid.`（exit 0，无警告）
+- `register_plugin.py` → `✅ Registered "zixinova-mcp" in the workbuddy-plugins-local marketplace`
+  （exit 0）。`marketplace.json` 条目：
+  `{"name":"zixinova-mcp","source":"./zixinova-mcp","version":"1.0.0",...}`
+
+### 22.3 远程端点冒烟（真实请求-响应，2026-12-16 15:0x CST）
+
+对 `https://zixinova.com/api/mcp`（Streamable HTTP，curl 实发）：
+
+| 步骤 | 请求 | 响应 |
+|---|---|---|
+| initialize | `initialize`, protocolVersion 2025-03-26 | HTTP 200 + `mcp-session-id: 13b8a9…`（已截断）；instructions 自述"公网匿名只读模式，仅 3 个无需账号工具" |
+| tools/list | 带 session-id | HTTP 200，恰好 3 个工具：`zixinova_open_official` / `zixinova_list_models` / `zixinova_get_integration_guide` |
+| tools/call | `zixinova_open_official` | HTTP 200，isError=false，返回官方链接矩阵（home/pricing/register/login/console_tokens/api_docs，均 zixinova.com 域） |
+
+结论：远程端点当日仍为 200 / 3 只读工具，与编排侧既有实测一致。
+
+### 22.4 "说接入就能装"链路：已验证 / 未验证
+
+已验证（app.asar 反编译代码 + 本机文件，WorkBuddy 正在运行 pid 716）：
+
+1. 宿主主进程有 `watchLocalCreatedPlugins`：轮询
+   `~/.workbuddy/plugins/marketplaces/workbuddy-plugins-local/.codebuddy-plugin/marketplace.json`
+   （~500ms），清单变化即 `readLocalMarketplaceEntries`（解析 `plugins[]`，含目录内
+   `inspectPluginDir` 统计 skill/connector 数）→ `adoptNewlyRegistered` 自动安装新注册插件，
+   已见名单记于 `~/.workbuddy/plugins/.local-plugins-seen.json`。
+2. `createLocalPluginOps.install`：注册本地市场（`addPluginMarketplace(…/workbuddy-plugins-local)`）
+   后 `installPlugins([name], 'workbuddy-plugins-local', 'user')`；市场经
+   `resolveStableFallback` 兜底解析到 `plugins/marketplaces/<name>`（manifest name 匹配即可，
+   无需 known_marketplaces.json 预注册）。
+3. `search_plugins` 的搜索服务 `searchPlugins` 遍历 `getPluginMarketplaces()` 逐市场取
+   plugins 按名称/描述匹配；`marketPlugins.listMine()`（推荐卡片展示名来源）通过
+   `listLocalCreated` 合并 `readLocalPlugins()` 读到的**未安装**本地市场条目（origin=custom）。
+4. 插件市场名 `workbuddy-plugins-local` 是 app 代码一等常量（`isLocalPluginMarketplace`、
+   安装回退匹配 `marketplaceName==='workbuddy-plugins-local'`）。
+
+未验证 / 依赖宿主行为（无法从 CLI 确认，如实记录）：
+
+1. **自动收养未在运行中的宿主上触发**：注册后 `known_marketplaces.json` 未出现
+   `workbuddy-plugins-local`、`.local-plugins-seen.json` 未生成、今日主进程日志无
+   `[PluginMarket] installed newly registered local plugins`。即 watcher/adopt 的启用门
+   （`gate.value()`）在本机当前状态未满足，或需打开插件市场界面等前置。因此
+   `search_plugins` 能否立刻搜到本插件未验证。
+2. suggest_plugin_install 推荐卡片、安装后 `streamable-http` 连接器在会话内的实际加载
+   与 3 工具可用性，需在 WorkBuddy 会话内实测。
+
+替代/兜底路径（已可用）：插件条目已在本地市场清单中，可在 WorkBuddy 插件市场
+（添加本地市场 / "我的"）手动一键安装；或继续用宿主直连（见 22.5）。
+
+### 22.5 重要发现：宿主 stdio `zixinova` 条目当日已被移除（非本任务所为）
+
+主进程日志（2026-12-16）：
+
+```
+14:17:10 [MCP-ControllerState] id=custom-mcp:zixinova state=error error=spawn uv ENOENT
+14:17:26 [MCP-Reconcile] retired=[custom-mcp:zixinova] removed=[custom-mcp:zixinova]
+```
+
+即 WorkBuddy 宿主进程 spawn `uv` 失败（GUI 进程 PATH 无 uv），随后该条目被 reconcile
+移除；当前 `~/.workbuddy/mcp.json` 已无 `zixinova`（与任务前置"既有 stdio 条目可用"不符，
+系宿主侧当日 14:17 变更，本任务未触碰该文件）。影响：插件公网连接器（3 只读工具）不受影响；
+全量 9 工具账号通道当前不可用。修复方向（未执行，属宿主配置）：stdio command 用 uv 绝对路径
+（`/opt/homebrew/bin/uv`）或经 login shell 包装。
+
+### 22.6 安全
+
+- 插件包内零凭据（connectors 无 auth；mcp.json 仅 type/url；技能正文仅含指引，无 token）。
+- 本节证据仅含截断 session-id（`13b8a9…`），非长期凭据；QA 密钥扫描通过（见 §22.6 执行记录：
+  `pytest tests/qa/test_security_no_leak.py` 全绿）。

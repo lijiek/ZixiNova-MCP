@@ -1,0 +1,13 @@
+{
+  "is_error": false,
+  "payload": {
+    "status": "error",
+    "error_code": "INSUFFICIENT_SCOPE",
+    "required_scope": "account:read",
+    "message": "当前授权缺少所需的 OAuth scope（需要 account:read）。请调用 zixinova_login 重新授权并勾选相应权限 / the current grant is missing a required OAuth scope; call zixinova_login to re-authorize with the needed scope.",
+    "official_urls": {
+      "login": "https://www.zixinova.com/login",
+      "console_tokens": "https://www.zixinova.com/console/token"
+    }
+  }
+}

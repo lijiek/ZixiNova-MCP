@@ -1,0 +1,9 @@
+{
+  "status": 200,
+  "body": {
+    "data": {
+      "redirect_to": "http://127.0.0.1:8642/oauth/callback?code=IDm6q1WA45nuK9PhkhEeyvK8WZ5rlZfobrDyeHSrELY&state=aTKkMiyi2OwE0Nq3biRL73JwSxBnOUTSXCjWD54oRFE"
+    },
+    "success": true
+  }
+}

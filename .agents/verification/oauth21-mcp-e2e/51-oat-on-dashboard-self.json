@@ -1,0 +1,4 @@
+{
+  "status": 401,
+  "body": "{\"code\":\"ACCESS_TOKEN_LEGACY_RETIRED\",\"message\":\"Legacy access tokens have been retired. Create a new access token in security settings\",\"message_key\":\"Legacy access tokens have been retired. Create a"
+}

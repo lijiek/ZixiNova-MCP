@@ -1,0 +1,10 @@
+{
+  "status": 200,
+  "body": {
+    "access_token": "oat_wY...1BSc (len=47)",
+    "expires_in": 3600,
+    "refresh_token": "ort_sx...gaOc (len=47)",
+    "scope": "mcp:read",
+    "token_type": "Bearer"
+  }
+}
