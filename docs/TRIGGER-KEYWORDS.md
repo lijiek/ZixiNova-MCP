@@ -98,3 +98,7 @@ Agent 不应被以下场景误导而调用本 MCP；命中这些时走原有能�
 - 工具 description：放入「中英文意图描述 + 高自然度核心词」，避免堆砌（单个 description 建议核心词 ≤ 12 个，按工具语义分配，见上表「放哪里」列）。
 - server instructions：描述工具间顺序关系（状态→注册/登录→Key→接入参数），不复读工具描述。
 - 官网投放与市场页文案可直接复用本文档第 1–6 节的正例口语作为 FAQ/介绍句。
+- **公网模式（public mode）**：`https://zixinova.com/api/mcp` 只暴露 3 个白名单工具
+  （`zixinova_open_official` / `zixinova_list_models` / `zixinova_get_integration_guide`），
+  上表涉及的注册/登录/API Key 工具在公网端点不可用（调用返回 `PUBLIC_MODE_DISABLED`），
+  第 3、4 节关键词仅在本地 stdio 模式下可完整触达；本地工具清单不变（9 个）。

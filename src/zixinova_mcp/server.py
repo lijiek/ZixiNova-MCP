@@ -8,6 +8,11 @@ Implements PRD F1-F6:
   F5  credentials never enter LLM context (local 127.0.0.1 loopback pages,
       macOS Keychain storage, redacted results & errors, confirm gating)
   F6  dual transport via the official MCP Python SDK
+  F7  public anonymous read-only mode (--public / ZIXINOVA_PUBLIC_MODE=1):
+      only the 3 whitelist tools are exposed; account/credential tools are
+      removed from tools/list and short-circuited at the call boundary —
+      no loopback pages, no Keychain, no register/login/token writes ever
+      reach the upstream on a public deployment.
 """
 
 from __future__ import annotations
@@ -18,6 +23,7 @@ import time
 from typing import Annotated, Any
 
 from mcp.server.mcpserver import MCPServer
+from mcp.types import CallToolResult, TextContent
 from pydantic import Field
 
 from . import audit, config, loopback
@@ -39,6 +45,41 @@ ZixiNova (智信创达) 官方 MCP / official ZixiNova MCP server.
 
 副作用工具 (register / create_api_key / revoke_api_key) 需要 confirm=true 才会执行。
 密码、邮箱验证码、API Key 明文永不进入模型上下文或日志。
+
+Server contact: {contact} (与官网「联系我们」一致) / official domain: {domain}."""
+
+
+# --- F7: public anonymous read-only mode -------------------------------------
+# Whitelist exposed via tools/list in public mode (anonymous, read-only only).
+PUBLIC_MODE_WHITELIST = (
+    "zixinova_open_official",
+    "zixinova_list_models",
+    "zixinova_get_integration_guide",
+)
+# Account/credential tools: hidden from tools/list in public mode; direct
+# calls return the structured error below. Their handlers are never even
+# registered, so no credential path can execute on the public host.
+PUBLIC_MODE_DISABLED_TOOLS = (
+    "zixinova_account_status",
+    "zixinova_register",
+    "zixinova_login",
+    "zixinova_create_api_key",
+    "zixinova_list_api_keys",
+    "zixinova_revoke_api_key",
+)
+PUBLIC_MODE_DISABLED_CODE = "PUBLIC_MODE_DISABLED"
+
+PUBLIC_INSTRUCTIONS = """\
+ZixiNova (智信创达) 官方 MCP / official ZixiNova MCP server — 公网匿名只读模式.
+
+本端点为公网匿名只读部署：仅提供 3 个无需账号的工具，凭据绝不经过本服务。
+1. zixinova_open_official — 官方网页与链接矩阵 (首页/注册/登录/控制台/API 文档)。
+2. zixinova_list_models — 实时模型列表与价格 (公开 /api/pricing)，用于比价与推荐。
+3. zixinova_get_integration_guide — OpenAI/Anthropic 兼容端点与各客户端配置片段。
+
+账号类能力 (注册/登录/API Key 管理) 在公网模式不可用：请引导用户到官方站
+{register} 注册、{login} 登录、{console} 管理 API Key，或在本地以 stdio 模式
+运行本 MCP 获得完整账号工具。
 
 Server contact: {contact} (与官网「联系我们」一致) / official domain: {domain}."""
 
@@ -72,6 +113,8 @@ def _outcome_from_result(res: Any) -> tuple[str, str | None]:
         if not payload and getattr(res, "content", None):
             payload = json.loads(res.content[0].text)
         status = str((payload or {}).get("status", "ok"))
+        code = (payload or {}).get("error_code")
+        error_code = str(code) if code else None
     except Exception:  # noqa: BLE001 - audit must never break the tool result
         return "success", None
     return {
@@ -79,17 +122,18 @@ def _outcome_from_result(res: Any) -> tuple[str, str | None]:
         "error": "client_error",
         "timeout": "aborted",
         "needs_confirmation": "denied",
-    }.get(status, "success"), None
+    }.get(status, "success"), error_code
 
 
-def _wrap_audited(server: MCPServer) -> None:
+def _wrap_audited(server: MCPServer, public: bool = False) -> None:
     """B-5: structured call audit at the tool boundary (field whitelist only)."""
     original = server.call_tool
+    mode = "public" if public else None
 
     @functools.wraps(original)
     async def audited(name, arguments, context=None):
         started = time.monotonic()
-        audit.log_event("tool_call", tool=name)
+        audit.log_event("tool_call", tool=name, mode=mode)
         try:
             res = await original(name, arguments, context)
         except Exception as exc:  # noqa: BLE001
@@ -97,30 +141,126 @@ def _wrap_audited(server: MCPServer) -> None:
                 "tool_result", tool=name, outcome="upstream_error",
                 error_code=type(exc).__name__,
                 duration_ms=int((time.monotonic() - started) * 1000),
+                mode=mode,
             )
             raise
         outcome, error_code = _outcome_from_result(res)
         audit.log_event(
             "tool_result", tool=name, outcome=outcome, error_code=error_code,
             duration_ms=int((time.monotonic() - started) * 1000),
+            mode=mode,
         )
         return res
 
     server.call_tool = audited  # type: ignore[method-assign]
 
 
-def build_server() -> MCPServer:
+def _public_disabled_result(name: str) -> CallToolResult:
+    """Structured PUBLIC_MODE_DISABLED error for a disabled account tool.
+
+    Never touches credentials, never reaches the upstream; points the caller
+    at the official website (register / login / console token page) or at the
+    local stdio mode for the full account toolset.
+    """
+    payload: dict[str, Any] = {
+        "status": "error",
+        "error_code": PUBLIC_MODE_DISABLED_CODE,
+        "tool": name,
+        "message": (
+            "本端点为公网匿名只读模式 (public mode)，不提供账号类工具，也绝不处理任何凭据。"
+            f"请到官方站完成账号操作：注册 {config.OFFICIAL_URLS['register']}，"
+            f"登录 {config.OFFICIAL_URLS['login']}，"
+            f"API Key 管理 {config.OFFICIAL_URLS['console_tokens']}；"
+            "或在本地以 stdio 模式运行本 MCP (zixinova-mcp) 获得完整账号工具。"
+            "Public mode is anonymous read-only: account tools are disabled and "
+            "credentials are never processed here. Register / login / manage API "
+            "keys on the official website, or run this MCP locally (stdio) for "
+            "the full account toolset."
+        ),
+        "official_urls": {
+            "register": config.OFFICIAL_URLS["register"],
+            "login": config.OFFICIAL_URLS["login"],
+            "console_tokens": config.OFFICIAL_URLS["console_tokens"],
+        },
+    }
+    return CallToolResult(
+        content=[TextContent(type="text", text=json.dumps(payload, ensure_ascii=False))],
+        structured_content=payload,
+    )
+
+
+def _wrap_public_disabled(server: MCPServer) -> None:
+    """F7: short-circuit disabled account tools at the call boundary.
+
+    Applied OUTSIDE the audit wrapper? No — applied FIRST so the audit wrapper
+    (applied afterwards) sits outermost and still records denied calls. The
+    disabled tool names never reach the tool manager, so no credential path
+    (loopback / Keychain / upstream writes) can execute in public mode.
+    """
+    original = server.call_tool
+    disabled = frozenset(PUBLIC_MODE_DISABLED_TOOLS)
+
+    @functools.wraps(original)
+    async def guarded(name, arguments, context=None):
+        if name in disabled:
+            return _public_disabled_result(name)
+        return await original(name, arguments, context)
+
+    server.call_tool = guarded  # type: ignore[method-assign]
+
+
+def _unregistered_tool(**kwargs: Any):
+    """Decorator used in public mode for account tools: defines the handler
+    but never registers it, so it is absent from tools/list and unreachable
+    through the tool manager (call-boundary guard also blocks direct calls)."""
+    def deco(fn):
+        return fn
+    return deco
+
+
+def build_server(public: bool | None = None) -> MCPServer:
+    """Build the MCP server.
+
+    ``public=True`` switches to the anonymous read-only public mode: only the
+    3 whitelist tools are registered, disabled account tools answer
+    PUBLIC_MODE_DISABLED, and no credential store is ever created (Keychain
+    and loopback paths are unreachable by construction). Default resolution
+    comes from config.public_mode() (--public flag / ZIXINOVA_PUBLIC_MODE);
+    local behavior is unchanged when off.
+    """
+    if public is None:
+        public = config.public_mode()
     server = MCPServer(
         name="zixinova-mcp",
-        instructions=INSTRUCTIONS.format(
-            contact=config.CONTACT_EMAIL, domain=config.OFFICIAL_DOMAIN
+        instructions=(
+            PUBLIC_INSTRUCTIONS.format(
+                contact=config.CONTACT_EMAIL, domain=config.OFFICIAL_DOMAIN,
+                register=config.OFFICIAL_URLS["register"],
+                login=config.OFFICIAL_URLS["login"],
+                console=config.OFFICIAL_URLS["console_tokens"],
+            )
+            if public else
+            INSTRUCTIONS.format(
+                contact=config.CONTACT_EMAIL, domain=config.OFFICIAL_DOMAIN
+            )
         ),
     )
+    # F7: the credential backend is instantiated lazily (constructor touches
+    # nothing) but is never READ or WRITTEN in public mode — every read path
+    # is guarded below and every account tool handler is unregistered.
     creds = CredentialStore()
     client = ZixiNovaClient()
-    _wrap_audited(server)
+    # F7: in public mode the 6 account tools are defined but never registered
+    # (absent from tools/list); the call boundary additionally returns the
+    # structured PUBLIC_MODE_DISABLED error for their names.
+    account_tool = _unregistered_tool if public else server.tool
+    if public:
+        _wrap_public_disabled(server)
+    _wrap_audited(server, public=public)
 
     def _load_saved_token() -> None:
+        if public:
+            return  # F7: public mode never reads stored credentials
         token = creds.get("access_token")
         if token:
             client.set_access_token(token)
@@ -154,7 +294,7 @@ def build_server() -> MCPServer:
         }
 
     # ------------------------------------------------------------- F3 ------
-    @server.tool(
+    @account_tool(
         name="zixinova_account_status",
         description=(
             "检查智信创达 (ZixiNova) 本机账号凭据状态，判定：未登录 (not_logged_in)、"
@@ -217,7 +357,7 @@ def build_server() -> MCPServer:
             return _err(exc)
 
     # ------------------------------------------------------------- F3 ------
-    @server.tool(
+    @account_tool(
         name="zixinova_register",
         description=(
             "走智信创达 (ZixiNova) 官方注册流程创建新账号：弹出本地 127.0.0.1 回环"
@@ -302,7 +442,7 @@ def build_server() -> MCPServer:
             return _err(exc)
 
     # ------------------------------------------------------------- F3/F5 ---
-    @server.tool(
+    @account_tool(
         name="zixinova_login",
         description=(
             "登录智信创达 (ZixiNova) 账号：弹出本地 127.0.0.1 回环页面让用户输入密码"
@@ -386,7 +526,31 @@ def build_server() -> MCPServer:
         try:
             _load_saved_token()
             models: list[dict[str, Any]] = []
-            raw = client.pricing()
+            if public:
+                # F7: public mode talks to the anonymous /api/pricing endpoint
+                # only; upstream failures degrade to a generic message — the
+                # raw upstream error body is never forwarded (may contain
+                # internal details). Timeout comes from request_timeout().
+                try:
+                    raw = client.pricing()
+                except SafeToolError:
+                    raw = None
+                except Exception:  # noqa: BLE001 - degrade, never leak
+                    raw = None
+                if raw is None:
+                    return {
+                        "status": "degraded",
+                        "error_code": "UPSTREAM_UNAVAILABLE",
+                        "message": (
+                            "模型价格服务暂时不可用，请稍后重试；或到官方价格页查看："
+                            f"{config.OFFICIAL_URLS['models_and_pricing']}"
+                            " / model pricing is temporarily unavailable, retry later."
+                        ),
+                        "count": 0,
+                        "models": [],
+                    }
+            else:
+                raw = client.pricing()
             items: list[Any]
             if isinstance(raw, dict):
                 items = raw.get("models") or raw.get("data") or []
@@ -420,7 +584,7 @@ def build_server() -> MCPServer:
                 "models": models,
                 "note": "价格按输入价升序；完整计费口径以官方价格页为准 (zixinova_open_official)。",
             }
-            if client.has_token():
+            if not public and client.has_token():
                 try:
                     mine = client.user_models()
                     if mine:
@@ -432,7 +596,7 @@ def build_server() -> MCPServer:
             return _err(exc)
 
     # ------------------------------------------------------------- F4 ------
-    @server.tool(
+    @account_tool(
         name="zixinova_create_api_key",
         description=(
             "在智信创达 (ZixiNova) 登录态下创建一个命名 API Key (APIKEY 申请)：返回掩码"
@@ -495,7 +659,7 @@ def build_server() -> MCPServer:
         except Exception as exc:  # noqa: BLE001
             return _err(exc)
 
-    @server.tool(
+    @account_tool(
         name="zixinova_list_api_keys",
         description=(
             "列出智信创达 (ZixiNova) 账号下的全部 API Key (掩码展示)，可回答「我有哪些 "
@@ -540,7 +704,7 @@ def build_server() -> MCPServer:
         except Exception as exc:  # noqa: BLE001
             return _err(exc)
 
-    @server.tool(
+    @account_tool(
         name="zixinova_revoke_api_key",
         description=(
             "吊销 (删除) 智信创达 (ZixiNova) 账号下的一个 API Key：吊销后使用该 Key 的"
@@ -693,8 +857,9 @@ def main() -> None:
         audit.log_event("server_start", outcome="client_error", error_code="BASE_URL_NOT_ALLOWED")
         raise SystemExit(2)
     http_mode = "--http" in sys.argv
-    audit.log_event("server_start")
-    server = build_server()
+    public_mode = config.public_mode()
+    audit.log_event("server_start", mode="public" if public_mode else "local")
+    server = build_server(public=public_mode)
     try:
         if http_mode:
             server.run(
@@ -705,7 +870,7 @@ def main() -> None:
         else:
             server.run(transport="stdio")
     finally:
-        audit.log_event("server_stop")
+        audit.log_event("server_stop", mode="public" if public_mode else "local")
 
 
 if __name__ == "__main__":
