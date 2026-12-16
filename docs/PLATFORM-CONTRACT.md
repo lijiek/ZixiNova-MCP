@@ -88,6 +88,26 @@ introspect 调用**（`oauth_client.introspect_token` 函数保留但不再被�
 OAuth 不覆盖注册。MCP 在 oauth 模式下只引导用户到官方注册页
 `https://www.zixinova.com/register`，不调用注册 API。
 
+### 1.6 平台侧最终实现对照（2026-12-16 定稿，平台契约文档
+`TokenNexus .agents/verification/oauth21/mcp-side-contract.md`）
+
+MCP 侧实现与平台最终实现**逐字段一致，无差异**：
+
+- `GET /api/oauth2/account` 响应字段（`id`/`username`/`email`/`group`/`quota`/
+  `api_keys[].{id,name,status,created_time,expired_time,masked_key}`）、`POST
+  /api/oauth2/account/keys` 201 响应（`{"id","name","key"}`）与错误码表、
+  `DELETE /api/oauth2/account/keys/:id` 的 `{"success":true}`/404，均与本文 §1.4
+  一致；所建 key 与控制台手工建的等价（unlimited quota），可直接 `Authorization:
+  Bearer sk-...` 调 `/v1` 接口。
+- 公共行为补充（平台侧事实，MCP 已兼容）：401 响应带
+  `WWW-Authenticate: Bearer error="invalid_token"` 头、403 带
+  `error="insufficient_scope"` 头（MCP 只读状态码 + JSON body，不依赖这些头）。
+- Issuer 基址 = `https://zixinova.com`；平台提供 RFC 8414 发现端点
+  `/.well-known/oauth-authorization-server`（MCP 当前使用固定路径常量，未走发现，
+  将来如平台改路径可切换为发现驱动）。
+- refresh token：平台支持轮换（用过一次 refresh 后旧 access/refresh 全部立即失效）；
+  MCP「只存不用、过期即引导重新授权」已被平台确认可接受，无需实现 refresh flow。
+
 ## 2. MCP 侧错误码（结构化工具结果 `error_code`）
 
 | 错误码 | 触发 | 附带信息 |

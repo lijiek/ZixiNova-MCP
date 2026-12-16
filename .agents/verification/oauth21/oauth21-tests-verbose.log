@@ -1,0 +1,65 @@
+/Users/jienl/orca/workspaces/ZixiNova-MCP/redhorse/.venv/lib/python3.11/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+============================= test session starts ==============================
+platform darwin -- Python 3.11.14, pytest-9.2.0, pluggy-1.7.0 -- /Users/jienl/orca/workspaces/ZixiNova-MCP/redhorse/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /Users/jienl/orca/workspaces/ZixiNova-MCP/redhorse
+configfile: pyproject.toml
+plugins: anyio-4.16.0, asyncio-1.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collecting ... collected 50 items
+
+tests/unit/test_oauth_mode.py::test_oauth_mode_lists_nine_tools PASSED   [  2%]
+tests/unit/test_oauth_mode.py::test_oauth_account_tools_have_no_credential_params PASSED [  4%]
+tests/unit/test_oauth_mode.py::test_oauth_mode_flag_and_env_resolution PASSED [  6%]
+tests/unit/test_oauth_mode.py::test_default_mode_unchanged_with_oauth_off PASSED [  8%]
+tests/unit/test_oauth_mode.py::test_unauthorized_account_tools_auth_required_no_upstream PASSED [ 10%]
+tests/unit/test_oauth_mode.py::test_expired_local_token_auth_expired_no_upstream PASSED [ 12%]
+tests/unit/test_oauth_mode.py::test_introspect_token_is_never_called_in_tool_paths PASSED [ 14%]
+tests/unit/test_oauth_mode.py::test_valid_token_list_api_keys_succeeds PASSED [ 16%]
+tests/unit/test_oauth_mode.py::test_valid_token_create_api_key_succeeds PASSED [ 18%]
+tests/unit/test_oauth_mode.py::test_valid_token_revoke_succeeds PASSED   [ 20%]
+tests/unit/test_oauth_mode.py::test_upstream_401_maps_to_auth_expired PASSED [ 22%]
+tests/unit/test_oauth_mode.py::test_insufficient_scope_maps_to_structured_error PASSED [ 24%]
+tests/unit/test_oauth_mode.py::test_key_limit_exceeded_maps_to_structured_error PASSED [ 26%]
+tests/unit/test_oauth_mode.py::test_key_not_found_maps_to_structured_error PASSED [ 28%]
+tests/unit/test_oauth_mode.py::test_bearer_header_takes_priority_over_local_store PASSED [ 30%]
+tests/unit/test_oauth_mode.py::test_oauth_register_only_guides_to_official_page PASSED [ 32%]
+tests/unit/test_oauth_mode.py::test_pkce_pair_s256_and_entropy PASSED    [ 34%]
+tests/unit/test_oauth_mode.py::test_callback_state_mismatch_rejected PASSED [ 36%]
+tests/unit/test_oauth_mode.py::test_callback_wrong_host_rejected PASSED  [ 38%]
+tests/unit/test_oauth_mode.py::test_callback_happy_path_then_replay_rejected PASSED [ 40%]
+tests/unit/test_oauth_mode.py::test_callback_unknown_path_404 PASSED     [ 42%]
+tests/unit/test_oauth_mode.py::test_authorize_url_contains_pkce_params PASSED [ 44%]
+tests/unit/test_oauth_mode.py::test_default_callback_port_is_fixed_for_exact_redirect_whitelist PASSED [ 46%]
+tests/unit/test_oauth_mode.py::test_authorize_interactively_fails_closed_in_public_mode PASSED [ 48%]
+tests/unit/test_oauth_mode.py::test_public_oauth_anonymous_tools_need_no_token PASSED [ 50%]
+tests/unit/test_oauth_mode.py::test_public_oauth_account_tools_require_bearer PASSED [ 52%]
+tests/unit/test_oauth_mode.py::test_public_oauth_login_returns_local_only_guidance PASSED [ 54%]
+tests/unit/test_oauth_mode.py::test_public_oauth_bearer_header_grants_account_tools PASSED [ 56%]
+tests/unit/test_oauth_mode.py::test_public_oauth_create_delivers_masked_only PASSED [ 58%]
+tests/unit/test_oauth_mode.py::test_public_oauth_loopback_display_fail_closed PASSED [ 60%]
+tests/unit/test_oauth_account_endpoints.py::test_account_status_hits_oauth2_account_endpoint PASSED [ 62%]
+tests/unit/test_oauth_account_endpoints.py::test_list_api_keys_uses_account_endpoint_api_keys PASSED [ 64%]
+tests/unit/test_oauth_account_endpoints.py::test_create_key_posts_to_keys_endpoint PASSED [ 66%]
+tests/unit/test_oauth_account_endpoints.py::test_revoke_key_deletes_keys_endpoint PASSED [ 68%]
+tests/unit/test_oauth_account_endpoints.py::test_create_name_validation_is_local_no_upstream PASSED [ 70%]
+tests/unit/test_oauth_account_endpoints.py::test_platform_401_maps_to_auth_expired PASSED [ 72%]
+tests/unit/test_oauth_account_endpoints.py::test_platform_403_maps_to_insufficient_scope PASSED [ 74%]
+tests/unit/test_oauth_account_endpoints.py::test_platform_400_limit_exceeded_maps_to_structured_error PASSED [ 76%]
+tests/unit/test_oauth_account_endpoints.py::test_platform_404_maps_to_key_not_found PASSED [ 78%]
+tests/unit/test_oauth_account_endpoints.py::test_default_mode_still_uses_legacy_dashboard_endpoints PASSED [ 80%]
+tests/unit/test_oauth_account_endpoints.py::test_introspect_helper_exists_but_unused_by_tools PASSED [ 82%]
+tests/integration/test_oauth_transport.py::test_oauth_flow_end_to_end_against_mock_platform PASSED [ 84%]
+tests/integration/test_oauth_transport.py::test_stdio_oauth_server_uses_seeded_token PASSED [ 86%]
+tests/integration/test_oauth_transport.py::test_stdio_oauth_server_without_token_auth_required_no_writes PASSED [ 88%]
+tests/qa/test_security_no_leak.py::test_repo_no_real_credentials PASSED  [ 90%]
+tests/qa/test_security_no_leak.py::test_credentials_not_in_results PASSED [ 92%]
+tests/qa/test_security_no_leak.py::test_credentials_not_in_logs PASSED   [ 94%]
+tests/qa/test_security_no_leak.py::test_credentials_not_in_tempfiles PASSED [ 96%]
+tests/qa/test_security_no_leak.py::test_loopback_binding_only PASSED     [ 98%]
+tests/qa/test_security_no_leak.py::test_sensitive_ops_confirm PASSED     [100%]
+
+============================= 50 passed in 31.39s ==============================
