@@ -1,0 +1,49 @@
+# systemd unit: ZixiNova MCP public anonymous read-only mode
+#
+# Install:
+#   cp ops/zixinova-mcp-public.service /etc/systemd/system/zixinova-mcp-public.service
+#   systemctl daemon-reload
+#   systemctl enable --now zixinova-mcp-public
+#
+# Security model (docs/SECURITY.md §7 公网部署):
+#   - ZIXINOVA_PUBLIC_MODE=1: only the 3 anonymous read-only tools are exposed;
+#     account/credential tools are removed from tools/list and short-circuited
+#     (PUBLIC_MODE_DISABLED). No loopback page, no Keychain, no credential
+#     write ever reaches the upstream.
+#   - Binds 127.0.0.1:8765 only; public traffic arrives via nginx
+#     (ops/nginx-api-mcp.conf, https://zixinova.com/api/mcp).
+#   - Runs as the low-privilege `zixinova` user with systemd hardening.
+
+[Unit]
+Description=ZixiNova MCP (public anonymous read-only mode)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=zixinova
+Group=zixinova
+WorkingDirectory=/opt/zixinova-mcp
+Environment=ZIXINOVA_PUBLIC_MODE=1
+Environment=ZIXINOVA_HTTP_HOST=127.0.0.1
+Environment=ZIXINOVA_HTTP_PORT=8765
+# Public mode never stores credentials; audit log goes to the writable dir.
+Environment=ZIXINOVA_AUDIT_LOG=/opt/zixinova-mcp/logs/audit.log
+ExecStart=/opt/zixinova-mcp/.venv/bin/zixinova-mcp --http
+Restart=on-failure
+RestartSec=3
+
+# --- Hardening ---------------------------------------------------------------
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/opt/zixinova-mcp/logs
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -64,6 +64,24 @@ zixinova-mcp            # 无参数即 stdio
 zixinova-mcp --http     # 默认监听 127.0.0.1:8765，端点路径 /mcp
 ```
 
+### 公网端点（public mode，匿名只读）
+
+公网部署 `https://zixinova.com/api/mcp` 运行在 **匿名只读模式**：只暴露 3 个无需账号的工具
+（`zixinova_open_official` / `zixinova_list_models` / `zixinova_get_integration_guide`），
+账号类工具（注册/登录/API Key 管理）不出现在 tools/list，直接调用返回结构化错误
+`PUBLIC_MODE_DISABLED` 并引导去官方站；凭据绝不经过公网服务器（不启动回环页面、不读写
+Keychain、不发 register/login/token 写请求）。需要完整账号能力请改用本地 stdio 模式。
+
+```bash
+# 本地体验 public mode（与公网端点同口径）：
+ZIXINOVA_PUBLIC_MODE=1 uv run zixinova-mcp --http
+# 或
+uv run zixinova-mcp --http --public
+```
+
+部署状态以实际部署回报为准；部署手册见 [ops/DEPLOY-PUBLIC.md](ops/DEPLOY-PUBLIC.md)，
+安全口径见 [docs/SECURITY.md](docs/SECURITY.md)「公网部署（public mode）」一节。
+
 环境变量（均已在 config.py 定义，实测有效）：
 
 | 变量 | 默认值 | 说明 |
@@ -73,6 +91,7 @@ zixinova-mcp --http     # 默认监听 127.0.0.1:8765，端点路径 /mcp
 | `ZIXINOVA_REQUEST_TIMEOUT` | `30` | 上游请求超时（秒） |
 | `ZIXINOVA_HUMAN_TIMEOUT` | `300` | 本地回环页面等待人工输入超时（秒） |
 | `ZIXINOVA_CRED_BACKEND` / `ZIXINOVA_CREDS_DIR` | `auto` / `~/.zixinova-mcp` | 凭据后端（auto/keychain/file）与降级目录 |
+| `ZIXINOVA_PUBLIC_MODE` | 关闭 | 设为 `1` 或加 `--public` 参数：公网匿名只读模式（3 个白名单工具，禁用全部账号/凭据路径） |
 
 远程托管（与 zixinova.com 同域 `/mcp`）需 Owner 批准后由 DevOps 执行，当前 MVP 以 stdio + 本地/自托管 HTTP 为主。
 

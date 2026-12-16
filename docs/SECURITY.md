@@ -166,3 +166,50 @@
 - [ ] P0-6 降级模式文档明示风险 + 权限校验（R6）
 
 P1（发布前修复或书面豁免）：R5、R7、R8、R10、R16。P2/P3：R9、R15、R17 及 backlog 项。
+
+## 10. 公网部署（public mode，匿名只读）
+
+公网端点 `https://zixinova.com/api/mcp` 面向完全不可信的匿名互联网流量运行。本机回环
+页面（§4）在公网服务器上不可用（服务器自己的 127.0.0.1 用户够不到），若经公网服务器中转
+凭据则违背本文全部基线（T1/T2/T5）。因此公网模式的原则是：**账号类能力不上公网，凭据
+零落地**；完整账号能力保留在本地 stdio / 本机 HTTP 模式。
+
+**开关**：`ZIXINOVA_PUBLIC_MODE=1` 环境变量或 `--public` 命令行参数（与 `--http` 组合）。
+默认关闭，本地行为不变。
+
+**暴露面（白名单，`tools/list` 仅 3 个）**：
+
+- `zixinova_open_official`（纯静态链接矩阵，无上游调用）
+- `zixinova_list_models`（只走公开 `GET /api/pricing`；上游失败/超时降级为通用文案，
+  不透传上游原始错误体；不带任何登录态，不调 `/api/user/*`）
+- `zixinova_get_integration_guide`（纯静态配置片段）
+
+**禁用面（6 个账号工具）**：`account_status` / `register` / `login` / `create_api_key` /
+`list_api_keys` / `revoke_api_key` 不注册、不出现在 `tools/list`；直接调用返回结构化错误
+`PUBLIC_MODE_DISABLED`，文案引导用户到官方站（register / login / console/token）或改用
+本地 stdio 模式。代码层短路（非仅靠不注册）：
+
+- 调用边界守卫：被禁工具名在 `call_tool` 最内层直接拦截，永不进入任何 handler；
+- **不启动回环页面**：`loopback.collect_credentials` / `display_secret` 在 public mode
+  环境变量下直接 fail-closed（即使被误调用也无法起页面）；
+- **不读写凭据**：public mode 下从不读取 access_token（Keychain / 降级文件零访问），
+  `account_status` 的用户存在性探测随之禁用（防账号枚举，R8）；
+- **无写请求**：register / login / token 写路径不可能被触发（无 handler + 边界拦截）。
+
+**运行与网络层配套**（见 `ops/DEPLOY-PUBLIC.md`、`ops/zixinova-mcp-public.service`、
+`ops/nginx-api-mcp.conf`）：
+
+- 服务仅绑定 `127.0.0.1:8765`，公网流量一律经 nginx 反代；仅代理 `/api/mcp` 路径，
+  不影响站点其余路由；
+- nginx：per-IP 限流（`limit_req zone=mcp rate=10r/s burst=10 nodelay`）、
+  `client_max_body_size 1m`、SSE 所需 `proxy_buffering off` 与长读超时；
+- systemd：低权用户 `zixinova`、`NoNewPrivileges`、`ProtectSystem=strict`、
+  `ProtectHome`、`PrivateTmp`、`ReadWritePaths=/opt/zixinova-mcp/logs`、`Restart=on-failure`。
+
+**审计**：沿用字段白名单 + 出口 scrubber（§7），public mode 下每条记录额外携带
+`mode=public`；不含任何凭据字段。验收测试：`tests/unit/test_public_mode.py`（白名单、
+禁用错误、零上游请求、零 Keychain/回环触达、降级不泄露、默认模式不变）与
+`tests/integration/test_transports.py::test_public_mode_http_whitelist_and_disabled_error`
+（真实 Streamable HTTP 全链路）。
+
+**部署状态**：以实际部署回报为准；部署手册见 `ops/DEPLOY-PUBLIC.md`。

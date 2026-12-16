@@ -208,6 +208,19 @@ def _make_handler(state: _LoopbackState, mode: str, title: str,
     return Handler
 
 
+def _ensure_local_mode() -> None:
+    """Hard short-circuit: loopback pages never start in public mode.
+
+    On a public deployment the server's 127.0.0.1 is unreachable by users, and
+    credentials must never transit the public host — fail closed instead.
+    """
+    if config.public_mode():
+        raise RuntimeError(
+            "loopback pages are disabled in public mode (ZIXINOVA_PUBLIC_MODE); "
+            "credentials must never be collected on a public server."
+        )
+
+
 def collect_credentials(
     title: str,
     fields: list[dict[str, Any]],
@@ -217,6 +230,7 @@ def collect_credentials(
     send_code: Callable[[str], None] | None = None,
 ) -> dict[str, str] | None:
     """Serve a one-shot form; return submitted values or None on timeout."""
+    _ensure_local_mode()
     state = _LoopbackState()
     effective = min(timeout, config.MAX_HUMAN_TIMEOUT)
     deadline = time.monotonic() + effective
@@ -257,6 +271,7 @@ def display_secret(
     open_browser: bool = True, on_url: Callable[[str], None] | None = None,
 ) -> dict:
     """Serve a one-time page showing a secret; report whether it was delivered."""
+    _ensure_local_mode()
     state = _LoopbackState()
     effective = min(timeout, config.MAX_HUMAN_TIMEOUT)
     deadline = time.monotonic() + effective

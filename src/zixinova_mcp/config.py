@@ -87,6 +87,30 @@ def http_port() -> int:
         return DEFAULT_HTTP_PORT
 
 
+# --- Public anonymous read-only mode (public deployment) ---------------------
+# On a public deployment (e.g. behind https://zixinova.com/api/mcp) only the
+# anonymous read-only tools are exposed; account/credential tools are removed
+# from tools/list and short-circuited at the call boundary (PUBLIC_MODE_DISABLED).
+# Credentials never transit the public server: no loopback pages, no Keychain,
+# no register/login/token write requests. Default: off (local behavior unchanged).
+ENV_PUBLIC_MODE = "ZIXINOVA_PUBLIC_MODE"
+
+
+def public_mode(argv: list[str] | None = None) -> bool:
+    """True when running in public anonymous read-only mode.
+
+    Enabled by the ``--public`` CLI flag or ``ZIXINOVA_PUBLIC_MODE=1``;
+    default off. Both are OR-ed so the systemd unit can use the env var while
+    manual runs can use the flag.
+    """
+    import sys
+
+    argv = sys.argv if argv is None else argv
+    if "--public" in argv:
+        return True
+    return os.environ.get(ENV_PUBLIC_MODE, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
 # --- Timeouts (PRD: single tool call timeout controllable, default <= 30s) ---
 ENV_REQUEST_TIMEOUT = "ZIXINOVA_REQUEST_TIMEOUT"
 ENV_HUMAN_TIMEOUT = "ZIXINOVA_HUMAN_TIMEOUT"

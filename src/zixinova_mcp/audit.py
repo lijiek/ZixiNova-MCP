@@ -27,7 +27,7 @@ from . import config
 # docs/audit-logging.md §2 field whitelist — anything else is discarded.
 FIELDS = (
     "ts", "event", "tool", "session_id", "actor_hash", "outcome",
-    "error_code", "duration_ms", "confirm", "target", "transport",
+    "error_code", "duration_ms", "confirm", "target", "transport", "mode",
 )
 
 EVENTS = frozenset({
@@ -74,8 +74,13 @@ def log_event(
     confirm: bool | None = None,
     target: str | None = None,
     actor: str | None = None,
+    mode: str | None = None,
 ) -> None:
-    """Write one whitelisted audit line. Never raises, never logs secrets."""
+    """Write one whitelisted audit line. Never raises, never logs secrets.
+
+    ``mode`` is "public" when the call was served by the public anonymous
+    read-only mode (no credential-bearing field ever reaches this log).
+    """
     if event not in EVENTS:
         event = "tool_result"
     record: dict[str, Any] = {
@@ -90,6 +95,7 @@ def log_event(
         "confirm": confirm,
         "target": target,
         "transport": _TRANSPORT,
+        "mode": mode if mode in ("public", "local") else None,
     }
     line = json.dumps(record, ensure_ascii=False)
     path = _path()
