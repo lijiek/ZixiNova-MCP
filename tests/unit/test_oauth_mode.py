@@ -249,7 +249,7 @@ async def test_valid_token_list_api_keys_succeeds(oauth_server, monkeypatch):
 async def test_valid_token_create_api_key_succeeds(oauth_server, monkeypatch):
     _store_token()
     seen = []
-    FULL_KEY = "sk-oauthtestfullkey0000000000000000001234"
+    FULL_KEY = "sk-zxtest-oauthtestfullkey0000000000001234"
 
     def fake_oauth_create_key(self, name):
         seen.append(("create", name, self._access_token))
@@ -595,7 +595,7 @@ async def test_public_oauth_create_delivers_masked_only(monkeypatch):
     """Public endpoint: the full key from the creation response must never
     reach the result, a log or a loopback page — masked only."""
     server = build_server(public=True, oauth=True)
-    FULL_KEY = "sk-publictestfullkey00000000000000001234"
+    FULL_KEY = "sk-zxtest-publictestfullkey00000000001234"
 
     def fake_oauth_create_key(self, name):
         return {"id": 21, "name": name, "key": FULL_KEY}
