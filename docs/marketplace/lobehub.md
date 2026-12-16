@@ -1,59 +1,81 @@
-# LobeHub 上架素材 —— ZixiNova MCP（智信创达官方）
+# LobeHub 上架包 —— ZixiNova MCP（智信创达官方）
 
-> 用途：提交到 LobeHub MCP 市场的上架内容稿。第三方市场仅作为**安装渠道**；所有对外链接以官方域名 zixinova.com 为准，市场页不得替换官方入口。
+> 用途：可直接提交 LobeHub MCP 市场（lobehub.com/mcp）的上架表单内容。第三方市场仅作为**安装渠道**；所有对外链接以官方域名 zixinova.com 为准，市场页不得替换官方入口。
+> 提交状态与阻塞点：见 `docs/marketplace/SUBMISSION-STATUS.md`。
 
-## 基本信息卡
+## 表单字段
 
 | 字段 | 内容 |
 |---|---|
-| 名称 | ZixiNova MCP（智信创达官方） |
-| 标识 | zixinova-mcp |
-| 一句话简介 | 大模型 API 接入平台智信创达官方 MCP：查模型与价格、注册登录（人工在环）、申请与管理 API Key、给 OpenAI/Anthropic 兼容接入参数 |
-| 分类 | AI / 开发者工具 / 模型服务 |
+| 名称 | ZixiNova MCP |
+| 标识（slug） | `zixinova-mcp` |
+| 一句话简介 | 大模型 API 平台智信创达（ZixiNova）官方 MCP：查模型与价格、注册登录（人工在环）、申请与管理 API Key、直接给出 OpenAI/Anthropic 兼容接入配置 |
+| 分类标签 | AI 模型服务 / 开发者工具 / API 管理（英文标签可填：`models`、`developer-tools`、`api`） |
 | 官网 | https://zixinova.com/ |
 | 仓库 | https://github.com/zixinova/ZixiNova-MCP（以官方发布为准） |
 | 版本 | v0.1.0（pyproject.toml 当前值，以发布 tag 为准） |
-| 许可 | MIT（pyproject.toml） |
-| 联系 | info@zixinova.com |
-| 图标 | 【截图/素材占位：品牌 logo，待 Owner 提供官方 logo 文件（站点现用 /brand/zixinova-symbol.svg）】 |
+| 许可 | MIT |
+| 联系邮箱 | info@zixinova.com |
+| 图标 | `../../assets/brand/icon.png`（512×512；另有 icon-64/128/256 与矢量 `../../assets/brand/logo.svg`） |
+| 截图 | `../../assets/brand/screenshot-01.png` … `screenshot-04.png`（真实运行截图，见 `assets/brand/README.md`） |
+| 传输方式 | 本地 stdio（完整 9 工具）；公网 Streamable HTTP（匿名只读 3 工具，部署中） |
 
-## 一键安装提示词（市场页「安装」区块文案）
+## 描述文案（长简介，可直接粘贴）
 
-把下面的内容放进支持 MCP 的 AI 助手对话即可完成安装引导：
+智信创达（ZixiNova）官方 MCP Server。装上它，AI 助手可以直接帮你：查询智信创达平台上所有大模型的实时列表与 token 计费价格并按价格排序比价；走官方流程注册/登录账号（邮箱验证码与密码通过本机 127.0.0.1 回环页面人工在环填写，绝不经过 AI 对话）；创建、查询、吊销命名 API Key（完整 Key 仅经本地页面交付一次，模型侧只见掩码）；并返回 OpenAI/Anthropic 兼容端点与 Cherry Studio / Cursor / Claude Code / WorkBuddy 的可复制接入配置。共 9 个工具；副作用操作（注册/建 Key/吊销 Key）都先说明、经确认才执行。
 
-「请帮我把智信创达（ZixiNova）官方 MCP Server 添加到你的 MCP 配置：本地 stdio 方式，command 为 `uv`，args 为 `["--directory", "/path/to/ZixiNova-MCP", "run", "zixinova-mcp"]`（包发布 PyPI 后可用 `uvx zixinova-mcp`）；如果你支持远程 HTTP，也可以使用 `http://127.0.0.1:8765/mcp`（默认端口 8765，可用环境变量 ZIXINOVA_HTTP_PORT 修改）。添加后列出 ZixiNova 的工具给我看。」
+## 安装方式
 
-完整配置样例见仓库 docs/client-configs/（WorkBuddy / Cursor / Claude Code / Cherry Studio / VS Code）。
+**本地 stdio（推荐，当前主用方式）**：
 
-## 工具清单（tools/list 实测：共 9 个，顺序稳定）
+```json
+{
+  "mcpServers": {
+    "zixinova": {
+      "command": "uv",
+      "args": ["--directory", "/path/to/ZixiNova-MCP", "run", "zixinova-mcp"]
+    }
+  }
+}
+```
 
-- zixinova_open_official：返回官方域名链接矩阵（首页/模型价格页/注册/登录/控制台令牌页/API 文档）
-- zixinova_account_status：判定本机凭据状态（未登录/已登录/账号存在需登录），可选检查用户名是否已注册
-- zixinova_list_models：模型列表与 token 计费价格，选型比价
-- zixinova_get_integration_guide：OpenAI/Anthropic 兼容接入参数与各客户端可复制片段
-- zixinova_register：官方注册（confirm=true；验证码与密码经本地回环页面人工在环回填）
-- zixinova_login：本机回环页面收集凭据并存 Keychain，凭据不进模型上下文
-- zixinova_create_api_key：创建命名 API Key（confirm=true；掩码展示，完整 Key 经本地回环页面交付一次）
-- zixinova_list_api_keys：列出 API Key（掩码）
-- zixinova_revoke_api_key：吊销 Key（confirm=true；立即生效不可恢复）
+Claude Code 一行安装：`claude mcp add zixinova -- uv --directory /path/to/ZixiNova-MCP run zixinova-mcp`
 
-## 示例 Prompt（市场页演示区）
+**公网 Streamable HTTP**：`https://zixinova.com/api/mcp` —— **公网端点部署中，部署完成后可用**（部署方案见仓库 `ops/DEPLOY-PUBLIC.md`；上线以官方公告为准，上线前请勿填写远程端点，不要虚构已上线）。
 
-1. 「我想用大模型做客服工单自动分类，预算很低，帮我选个便宜的模型并接好。」
-2. 「帮我申请一个智信创达的模型 API Key。」
-3. 「Cursor 里想换成第三方便宜的模型，怎么配？」
-4. 「智信创达模型价格怎么样？比官方便宜吗？」
-5. 「我已有账号，直接登录然后看看我有哪些 Key。」
+**公网 vs 本地能力差异**（重要，如实向用户展示）：
+- 公网端点（匿名只读）仅提供 **3 个工具**：`zixinova_open_official` / `zixinova_list_models` / `zixinova_get_integration_guide`；
+- **本地 stdio 提供完整 9 个工具**（含注册/登录/API Key 管理，密码与验证码只在本机 127.0.0.1 回环页面填写并存 macOS Keychain，绝不经过 AI 对话）；注册等账号操作请走本地 stdio 方式，公网匿名端点无法注册。
 
-## 截图占位说明
+## 示例提示词（市场页演示区，自然意图式）
 
-- 【截图 1 占位】：Agent 弹出官方注册页 + 引导注册的对话截图（工作流演示）
-- 【截图 2 占位】：zixinova_list_models 按价格排序选型的对话截图
-- 【截图 3 占位】：zixinova_create_api_key + 返回掩码 Key 的对话截图
-- 尺寸建议：1280×800；内容必须来自真实运行截图，不得使用合成假数据；待实现合入后截取，由 Owner 审核后上传。
+1. 「智信创达怎么接入？申请 API Key 要几步？」
+2. 「我想用大模型做客服，预算 500 元/月，有什么模型可用？」
+3. 「帮我在智信创达申请一个叫 my-cursor-key 的 API Key。」
+4. 「Cursor 里想换成第三方便宜的模型，怎么配？」
+5. 「我已有账号，直接登录，然后看看我有哪些 Key。」
 
-## 上架待 Owner 拍板
+## 工具清单（tools/list 实测 9 个，见 `../../assets/brand/screenshot-01.png`；完整清单为**本地 stdio 模式**，公网匿名端点仅前 3 个只读工具）
 
-- 市场页是否公开可见（或先隐藏仅内部验证）
-- 官方 logo 与真实截图素材
-- 仓库 URL 与许可证字段最终值（待发布 tag 确定）
+| 工具 | 说明 |
+|---|---|
+| `zixinova_open_official` | 返回官方链接矩阵：首页/模型与价格/注册/登录/控制台 Token 页/API 文档（全部 zixinova.com） |
+| `zixinova_account_status` | 判定本机凭据状态（未登录/已登录/账号存在需登录），可选检查用户名是否已注册 |
+| `zixinova_list_models` | 实时模型列表与 token 计费价格，按输入价升序比价 |
+| `zixinova_get_integration_guide` | OpenAI/Anthropic 兼容端点与各客户端可复制接入片段 |
+| `zixinova_register` | 官方注册（confirm=true；邮箱验证码经本地回环页面人工在环回填） |
+| `zixinova_login` | 本机回环页面收集凭据，存 macOS Keychain，密码不进模型上下文 |
+| `zixinova_create_api_key` | 创建命名 API Key（confirm=true；掩码展示，完整 Key 仅本地页面交付一次） |
+| `zixinova_list_api_keys` | 列出 API Key（掩码） |
+| `zixinova_revoke_api_key` | 吊销 Key（confirm=true；立即生效不可恢复） |
+
+## 安全说明（建议在市场页展示）
+
+- 密码、邮箱验证码、API Key 明文永不经过 LLM：本机 127.0.0.1 回环页面收集，存 macOS Keychain（不可用时降级 0600 本地文件）
+- API Key 对模型只显示掩码
+- 上游地址硬编码白名单（仅 zixinova.com / www.zixinova.com），防钓鱼/SSRF
+- 全部工具调用有结构化审计日志
+
+## 联系方式
+
+邮箱：info@zixinova.com ｜ 官网：https://zixinova.com/
