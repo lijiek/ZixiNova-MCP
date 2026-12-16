@@ -1,0 +1,13 @@
+{
+  "captured_from_webbrowser": true,
+  "base": "http://<test-site>/oauth/authorize",
+  "params": {
+    "response_type": "code",
+    "client_id": "zixinova-mcp",
+    "redirect_uri": "http://127.0.0.1:8642/oauth/callback",
+    "state": "aTKkMiyi2OwE0Nq3biRL73JwSxBnOUTSXCjWD54oRFE",
+    "code_challenge": "a-Im7v...IiEc (len=43)",
+    "code_challenge_method": "S256",
+    "scope": "mcp:read account:read account:write"
+  }
+}

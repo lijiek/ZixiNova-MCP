@@ -1,0 +1,11 @@
+{
+  "is_error": false,
+  "payload": {
+    "status": "ok",
+    "authorized": true,
+    "expires_at": 1797404827.0,
+    "message": "OAuth 授权完成，token 已存入本机凭据库 (不进入对话)。下一步：zixinova_list_models 比价，或 zixinova_create_api_key。",
+    "credential_backend": "file",
+    "storage_warning": "macOS Keychain unavailable; credentials fall back to a 0600 plaintext file at /tmp/zx-oauth21-e2e-creds/credentials.json. This is a documented risk: file contents are plaintext at rest. Install/use Keychain when possible."
+  }
+}

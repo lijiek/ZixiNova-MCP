@@ -1,0 +1,2 @@
+http://127.0.0.1:18080/oauth/authorize?response_type=code&client_id=zixinova-mcp&redirect_uri=http%3A%2F%2F127.0.0.1%3A8642%2Foauth%2Fcallback&state=aTKkMiyi2OwE0Nq3biRL73JwSxBnOUTSXCjWD54oRFE&code_challenge=a-Im7v34UrWuk4YGP-5YpIKj4mKXsi2wug1EOPZIiEc&code_challenge_method=S256&scope=mcp%3Aread+account%3Aread+account%3Awrite
+http://127.0.0.1:65277/ijPD7XpdJj7pGrPU8dloAv4hHlCBv9GuovyrHFBqEdw

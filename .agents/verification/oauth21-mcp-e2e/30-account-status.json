@@ -1,0 +1,13 @@
+{
+  "is_error": false,
+  "payload": {
+    "status": "ok",
+    "account_state": "logged_in",
+    "logged_in_as": "c61c",
+    "token_source": "local_keychain",
+    "source": "oauth2",
+    "quota": 100000000,
+    "credential_backend": "file",
+    "storage_warning": "macOS Keychain unavailable; credentials fall back to a 0600 plaintext file at /tmp/zx-oauth21-e2e-creds/credentials.json. This is a documented risk: file contents are plaintext at rest. Install/use Keychain when possible."
+  }
+}

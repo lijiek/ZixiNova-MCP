@@ -434,3 +434,65 @@ $ uv run pytest -q
 进程占用 127.0.0.1:8642 而 skip（常量断言保留，仅活绑定部分 skip）。**平台 worker
 结束后该监听进程已自行退出**（复验 `lsof -iTCP:8642 -sTCP:LISTEN` 为空，测试随后
 真实通过：`112 passed`）。测试语义未放宽。
+
+## 21. OAuth 2.1 端到端真机联调（真实 MCP 客户端 → 真实测试站平台，item 66 收口）
+
+日期：2026-12-16；commit 基线：`Orca/redhorse @ 2007f98`。被测平台：OAuth 2.1 AS
+测试站 `http://47.82.158.179:8080`（v1.0.7，`feat/oauth21-mcp-authz` 部署版）。
+本节是 §20 的真机补全：§20 为 mock/pytest 级验证，本节用**真实 MCP 客户端**
+（官方 mcp SDK `ClientSession` over stdio）驱动真实 `zixinova-mcp` server
+（`ZIXINOVA_AUTH_MODE=oauth`）打**真实测试站**。证据与脚本：
+`.agents/verification/oauth21-mcp-e2e/`（结论表 `RESULTS.md`，26/26 通过）。
+
+### 21.1 测试站接入（allowlist 未放宽、零 src 改动）
+
+B-4 allowlist 不接受公网 http 地址：按仓库既有的本地不安全开关
+（`ZIXINOVA_ALLOW_INSECURE_LOCAL_BASE=1` + `ZIXINOVA_API_BASE=http://127.0.0.1:18080`），
+在回环端口 18080 起记录型 TCP 转发器指向测试站。**没有放宽 allowlist 到任意主机**。
+两个真机事实：① 平台对 `Host` 为回环地址的请求直接 RST，转发器改写 Host 后正常；
+② 转发器同时构成 MCP 真实线路证据（见 21.3）。
+
+### 21.2 授权闭环（真实 MCP 驱动，非 token 注入）
+
+MCP 子进程 `$BROWSER` 指向捕获脚本（环境变量方案，不改 src）：`zixinova_login`
+真实调用后，MCP 启动 127.0.0.1:8642 一次性回调并产出 authorize URL
+（client_id=zixinova-mcp、S256、redirect_uri 精确匹配白名单）；驱动脚本以测试用户
+（item61 E2E 预置账号，密码仅经环境变量）走平台机器可读同意路径
+`POST /api/oauth/authorize decision=approve`（用 MCP 自己的 state/challenge），
+GET redirect_to 命中 MCP 回调（一次性 state 通过），**MCP 用自己的 code_verifier
+完成 `/oauth/token` 兑换并自行入库**（file 后端 0600）。`zixinova_login` 返回
+`authorized=true`。随后 `zixinova_account_status`（logged_in，c61c，source=oauth2）、
+`zixinova_list_api_keys`（平台 masked_key）、`zixinova_create_api_key`（掩码返回 +
+本地回环页一次性交付）全部经 MCP 协议真实通过。
+
+### 21.3 MCP 线路证据（转发器 tap，`70-forwarder-tap-summary.json`）
+
+MCP 发出的 12 条请求中 9 条 `/api/oauth2/*` **全部** `Authorization: Bearer oat_…`
+且**零 `New-Api-User` 头**、无分页参数；`POST /oauth/token` 由 MCP 进程内完成。
+
+### 21.4 错误路径（真实打平台）
+
+- mcp:read-only token（动态注册 client，201）调 create → 403 `insufficient_scope`
+  → MCP `INSUFFICIENT_SCOPE`（required_scope=account:write）；调 account_status →
+  403（mcp:read 不覆盖 account:read，MCP 如实映射，属契约内行为）。
+- `POST /oauth/revoke` 200 后同 token → 401 `invalid_token` → MCP `AUTH_EXPIRED`。
+- oat_ 直打 `GET /api/token/?p=1&size=100` 与 `GET /api/user/self` → 401
+  （body 为结构化 `ACCESS_TOKEN_LEGACY_RETIRED`）——OAuth 与仪表盘凭据双向隔离；
+  仪表盘 `sk-` key 直打 `GET /api/oauth2/account` → 401。
+
+### 21.5 安全与遗留
+
+- 证据目录正则扫描（完整 sk-/oat_/ort_ token、password 赋值、私钥块）0 命中；
+  所有 token/key 只保留前 6+后 4 位。MCP 审计日志样例（38 行 JSONL）零凭据字段。
+- 测试站遗留（供清理）：c61c 名下 4 个测试 Key（mcp-e2e-item66-a/b 及 -r2，id
+  1880/1881/1883/1884）、2 个 mcp:read-only oauth client（token 已 revoke）、
+  2 个主授权 oat_ token（expires_in=3600 自然过期）。无破坏性操作。
+
+### 21.6 观察项（非缺陷）
+
+1. 平台对 Host 为回环地址的 HTTP 请求直接 RST（转发器须改写 Host）。
+2. `POST /oauth/revoke` 短时重复调用会 429 限流（退避后成功；与平台 70-ratelimit
+   证据一致）。
+3. 仪表盘链对 oat_ 的 401 body 为结构化 `ACCESS_TOKEN_LEGACY_RETIRED`（契约只
+   约定必然 401，实际语义更明确，无冲突）。
+4. 本联调未发现需要改代码的缺陷（MCP 侧与平台侧）。

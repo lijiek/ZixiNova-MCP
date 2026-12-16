@@ -1,0 +1,14 @@
+{
+  "is_error": false,
+  "payload": {
+    "status": "error",
+    "error_code": "AUTH_EXPIRED",
+    "message": "平台判定当前授权已失效 (AUTH_EXPIRED)。请调用 zixinova_login 重新授权。",
+    "official_urls": {
+      "login": "https://www.zixinova.com/login",
+      "register": "https://www.zixinova.com/register",
+      "console_tokens": "https://www.zixinova.com/console/token"
+    },
+    "how_to_authorize": "本地 stdio：运行 zixinova-mcp --oauth 并调用 zixinova_login，在浏览器中完成 OAuth 2.1 + PKCE 授权（密码只输入在平台官方页面，绝不进入对话）。远程 HTTP：MCP 客户端在请求头携带 Authorization: Bearer <平台签发的 access_token>（标准 MCP Authorization 传输），token 不进入工具参数。"
+  }
+}

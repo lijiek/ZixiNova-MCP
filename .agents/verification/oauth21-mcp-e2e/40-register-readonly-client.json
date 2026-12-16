@@ -1,0 +1,20 @@
+{
+  "status": 201,
+  "body": {
+    "client_id": "kz88xyDFWAIDg4qhhO6U8NMIJDl7ER4R",
+    "client_id_issued_at": 1797401245,
+    "client_name": "mcp-e2e-item66-ro-r2",
+    "grant_types": [
+      "authorization_code",
+      "refresh_token"
+    ],
+    "redirect_uris": [
+      "http://127.0.0.1:8642/oauth/callback"
+    ],
+    "response_types": [
+      "code"
+    ],
+    "scope": "mcp:read",
+    "token_endpoint_auth_method": "none"
+  }
+}

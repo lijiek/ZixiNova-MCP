@@ -1,0 +1,13 @@
+{
+  "is_error": false,
+  "payload": {
+    "status": "ok",
+    "created": true,
+    "id": 1883,
+    "name": "mcp-e2e-item66-a-r2",
+    "api_key_masked": "sk-Ps8...F9lD (masked)",
+    "source": "oauth2",
+    "next": "调用 zixinova_get_integration_guide 获取接入配置片段。",
+    "storage_warning": "macOS Keychain unavailable; credentials fall back to a 0600 plaintext file at /tmp/zx-oauth21-e2e-creds/credentials.json. This is a documented risk: file contents are plaintext at rest. Install/use Keychain when possible."
+  }
+}

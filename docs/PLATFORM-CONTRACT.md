@@ -108,6 +108,18 @@ MCP 侧实现与平台最终实现**逐字段一致，无差异**：
 - refresh token：平台支持轮换（用过一次 refresh 后旧 access/refresh 全部立即失效）；
   MCP「只存不用、过期即引导重新授权」已被平台确认可接受，无需实现 refresh flow。
 
+### 1.7 真机联调核对（2026-12-16，测试站 47.82.158.179:8080，见 verification.md §21）
+
+真实 MCP 客户端（stdio, oauth 模式）→ 真实测试站的端到端联调已收口，26/26 通过，
+**与本文契约无差异**。三点真机补充（不改变契约，仅供平台侧参考）：
+
+- 仪表盘链对 `oat_` 的 401 body 为结构化
+  `{"code":"ACCESS_TOKEN_LEGACY_RETIRED","message":"Legacy access tokens have been retired…"}`
+  （契约仅约定「必然 401」，实际语义更明确；MCP 只依赖状态码，无影响）。
+- `POST /oauth/revoke` 在短时重复调用时会 429 限流（与平台 70-ratelimit 证据一致）。
+- 平台对 `Host` 头为回环地址的 HTTP 请求直接 RST（联调经 127.0.0.1 转发器改写
+  Host 接入；生产 https 直连不受影响）。
+
 ## 2. MCP 侧错误码（结构化工具结果 `error_code`）
 
 | 错误码 | 触发 | 附带信息 |
