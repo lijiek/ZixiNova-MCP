@@ -116,7 +116,7 @@ class _OAuth2MockPlatform:
                         self._json({"error": "invalid_request"}, 400)
                         return
                     self._json({"id": 13, "name": name,
-                                "key": "sk-mockcreatedfullkey0000000000123456"},
+                                "key": "sk-zxtest-createdfullkey0000000000123456"},
                                201)
                     return
                 self._json({"error": "not_found"}, 404)
@@ -247,8 +247,8 @@ async def test_create_key_posts_to_keys_endpoint(platform, monkeypatch):
     assert req["bearer"] == OAUTH_TOKEN
     assert req["has_new_api_user"] is False
     # full key delivered via the loopback page exactly once, never in result
-    assert delivered == ["sk-mockcreatedfullkey0000000000123456"]
-    assert "sk-mockcreatedfullkey" not in json.dumps(payload)
+    assert delivered == ["sk-zxtest-createdfullkey0000000000123456"]
+    assert "sk-zxtest-createdfullkey" not in json.dumps(payload)
 
 
 async def test_revoke_key_deletes_keys_endpoint(platform):
