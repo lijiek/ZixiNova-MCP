@@ -484,3 +484,98 @@ def test_stdio_oauth_server_without_token_auth_required_no_writes(
         assert payload["error_code"] == "AUTH_REQUIRED", (name, payload)
     # ZERO upstream requests happened at all — reads and writes included.
     assert mock_platform.requests == []
+
+
+# --------------------------------------------------------------------------
+# mcp 2.3.0 transport-Bearer regression (real HTTP transport):
+# a real streamable-HTTP client carrying `Authorization: Bearer` must have
+# that Bearer forwarded to the platform by the real --public --oauth server;
+# without the header the server is fail-closed (AUTH_REQUIRED, zero new
+# upstream account requests).
+# --------------------------------------------------------------------------
+
+
+def _wait_http_ready(base: str, timeout: float = 15.0) -> None:
+    """GET /mcp answering 200/400/405/406 means the endpoint is up."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(f"{base}/mcp", timeout=1) as resp:
+                if resp.status in (200, 400, 405, 406):
+                    return
+        except urllib.error.HTTPError as e:
+            if e.code in (400, 405, 406):
+                return
+            time.sleep(0.2)
+        except Exception:
+            time.sleep(0.2)
+    raise AssertionError("public+oauth http server did not come up")
+
+
+@pytest.mark.integration
+def test_transport_bearer_forwarded_over_http_public_oauth(
+        mock_platform, tmp_path):
+    import anyio
+
+    port = _free_port()
+    platform_base = f"http://127.0.0.1:{mock_platform.server.server_address[1]}"
+    env = dict(os.environ)
+    env.update({
+        "ZIXINOVA_HTTP_HOST": "127.0.0.1",
+        "ZIXINOVA_HTTP_PORT": str(port),
+        "ZIXINOVA_API_BASE": platform_base,
+        "ZIXINOVA_ALLOW_INSECURE_LOCAL_BASE": "1",
+        "ZIXINOVA_OAUTH_CLIENT_ID": MOCK_CLIENT_ID,
+        "ZIXINOVA_CRED_BACKEND": "file",
+        "ZIXINOVA_CREDS_DIR": str(tmp_path / "creds"),
+        "ZIXINOVA_OAUTH_CALLBACK_PORT": str(_free_port()),
+        "PYTHONPATH": str(ROOT / "src"),
+    })
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "zixinova_mcp", "--http", "--public", "--oauth"],
+        cwd=str(ROOT), env=env,
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        mcp_base = f"http://127.0.0.1:{port}"
+        _wait_http_ready(mcp_base)
+
+        async def run_case(bearer: str | None) -> dict:
+            # mcp 2.3.0 client: the Authorization header rides on the caller's
+            # httpx2.AsyncClient, not on a client parameter.
+            import httpx2
+            from mcp.client.streamable_http import streamable_http_client
+            headers = {"Authorization": f"Bearer {bearer}"} if bearer else None
+            async with httpx2.AsyncClient(headers=headers, timeout=30) as hc:
+                async with streamable_http_client(
+                        f"{mcp_base}/mcp", http_client=hc) as (read, write):
+                    async with ClientSession(read, write) as session:
+                        await session.initialize()
+                        tools = await session.list_tools()
+                        assert "zixinova_account_status" in [
+                            t.name for t in tools.tools]
+                        res = await session.call_tool(
+                            "zixinova_account_status", {})
+                        return (getattr(res, "structuredContent", None)
+                                or json.loads(res.content[0].text))
+
+        # 1) with the transport Bearer: forwarded to the platform upstream
+        payload = anyio.run(run_case, MOCK_ACCESS_TOKEN)
+        assert payload["status"] == "ok"
+        assert payload["logged_in_as"] == "oauth-user"
+        assert payload["token_source"] == "authorization_header"
+        account_calls = [r for r in mock_platform.requests
+                         if r[1] == "/api/oauth2/account"]
+        assert account_calls, "Bearer never reached the upstream"
+        assert account_calls[-1] == ("GET", "/api/oauth2/account",
+                                     MOCK_ACCESS_TOKEN)
+
+        # 2) without the header: fail-closed, zero new upstream requests
+        before = len(account_calls)
+        payload = anyio.run(run_case, None)
+        assert payload["status"] == "error"
+        assert payload["error_code"] == "AUTH_REQUIRED"
+        assert len([r for r in mock_platform.requests
+                    if r[1] == "/api/oauth2/account"]) == before
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)

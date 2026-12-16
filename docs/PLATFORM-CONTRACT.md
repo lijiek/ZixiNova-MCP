@@ -152,4 +152,9 @@ MCP 侧实现与平台最终实现**逐字段一致，无差异**：
 - opaque token 本机存储（Keychain / 0600 文件）、脱敏、审计字段白名单；
 - 工具 schema 无凭据参数；`AUTH_REQUIRED` / `AUTH_EXPIRED` 结构化引导；
 - public+oauth 组合下匿名工具免 token、账号工具仅认 Bearer 头；
+- 远程 OAuth 模式下 token 通过**传输层** Authorization 头传递（`Authorization:
+  Bearer oat_...`，不进任何工具参数）；服务端在 call_tool 边界按优先级取头：
+  `context.headers`（mcp>=2.3.0 MCPServer Context）→ `context.transport.headers`
+  （legacy）→ `context.request_context.request.headers`（Starlette Request），
+  stdio / 取不到时为 None（token 走本地 Keychain 或返回 AUTH_REQUIRED）；
 - 默认（非 oauth）模式完全不变：legacy 登录 + `/api/token/*` 仪表盘端点。

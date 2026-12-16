@@ -788,3 +788,112 @@ $ uv run pytest -q tests/qa/test_security_no_leak.py
 WorkBuddy 即自动生效（remote 3 只读工具 + 本地 stdio 9 工具）；想要插件（技能+图标）出现在
 插件市场：重启前 `launchctl setenv WORKBUDDY_PLUGIN_MARKETPLACE 1`（本次已验证会自动装；
 已装过则无需再做，插件已进 `installed_plugins.json`）。
+
+---
+
+## 25. 传输层 Bearer 头在 mcp 2.3.0 Context 下取不到的真 bug 修复（2026-12-16）
+
+### 25.1 现象（编排侧真实探针复现）
+
+分支 `Orca/zix-verify`（基于 main @723a6ac），编排侧探针
+（真实本地 mock upstream + 真实 `streamable_http_client` 携带
+`Authorization: Bearer oat_...` 头 + 真实 `build_server(public=True, oauth=True)`
+经 `streamable_http_app()` + uvicorn 起 Streamable HTTP）修复前输出（真实跑）：
+
+```
+server: zixinova-mcp
+tool_count: 9
+has_account_status: True
+account_status_result: {"status": "error", "error_code": "AUTH_REQUIRED", ...}
+upstream_seen: []
+VERDICT: TRANSPORT_BEARER_NOT_FORWARDED
+```
+
+即：客户端确实带了传输层 Bearer 头，MCP server 完全没读到，账号工具直接返回
+AUTH_REQUIRED，请求也从未打到 upstream。
+
+### 25.2 根因（SDK 2.3.0 Context 形态变化）
+
+`src/zixinova_mcp/server.py` 的 `_wrap_audited` 原实现：
+
+```python
+headers = getattr(getattr(context, "transport", None), "headers", None)
+```
+
+当前锁定的 MCP SDK 是 **mcp 2.3.0**（`uv.lock`），其 `MCPServer` 的
+`Context`（`mcp/server/mcpserver/context.py`）**没有 `transport` 属性**；
+请求头在 `Context.headers` property 上：
+
+```python
+@property
+def headers(self) -> Mapping[str, str] | None:
+    return cast(..., getattr(self.request_context.request, "headers", None))
+```
+
+→ `getattr(context, "transport", None)` 恒为 `None` → Bearer 永远读不到 →
+远程 OAuth 账号工具永久不可用。
+
+### 25.3 修复（最小、向后兼容，server.py:230-257 + 275）
+
+新增 `_request_headers(context)` 按优先级取请求头，三形态全兼容且全程异常安全：
+
+1. `context.headers`（mcp>=2.3.0 `MCPServer Context.headers` property）；
+2. `context.transport.headers`（legacy `TransportContext` 形态，既有单测仍过）；
+3. `context.request_context.request.headers`（Starlette Request 兜底）。
+
+三处都拿不到（stdio / 无 context / headers property 在请求外抛
+`ValueError`）时保持 `None`，stdio 行为完全不变；取到后仍走既有
+`oauth_client.parse_bearer_header(headers)`，未改任何解析语义、未放宽任何
+安全约束（allowlist / redact / PUBLIC_MODE_DISABLED / 审计字段白名单均未动）。
+
+### 25.4 修复后探针真实输出（同一探针，修复后）
+
+```
+server: zixinova-mcp
+tool_count: 9
+has_account_status: True
+account_status_result: {"status": "error", "error_code": "AUTH_EXPIRED", ...}
+upstream_seen: [{"path": "/api/oauth2/account", "authorization": "Bearer oat_probe_token_1234567890", "new_api_user": null}]
+VERDICT: TRANSPORT_BEARER_FORWARDED
+```
+
+（AUTH_EXPIRED 是 mock upstream 对探针合成 token 返回 401 的正确映射；
+关键证据是 upstream 侧真实观测到 `Authorization: Bearer` 头。）
+
+### 25.5 回归测试覆盖（+12，全绿）
+
+单元（`tests/unit/test_oauth_mode.py`，mcp 2.3.0 Context 形态回归）：
+
+- `test_request_headers_shape_priority_and_safety` — 三形态优先级 + 异常安全
+  （headers property 抛异常不炸工具调用）+ stdio/None 返回 None；
+- `test_bearer_header_sdk_2_3_0_context_reaches_current_bearer` — 2.3.0 形态下
+  Bearer 被解析并进入 `oauth_client.current_bearer()`；
+- `test_bearer_header_parsing_variants_sdk_2_3_0_shape` ×4 — 大小写
+  （`bearer`）/多余空格/混合其它头均可解析（沿用 `parse_bearer_header` 既有语义）；
+- `test_no_bearer_header_auth_required_zero_upstream_sdk_2_3_0_shape` —
+  无 Bearer → AUTH_REQUIRED 且零 upstream 请求（fail-closed）；
+- `test_wrong_scheme_header_fail_closed` ×2 — `Basic` / 缺 Bearer scheme →
+  AUTH_REQUIRED 零 upstream；
+- `test_stdio_contextless_path_unchanged` / `test_stdio_contextless_without_token_auth_required`
+  — stdio（无 headers）路径行为不变（本地 store 生效 / 无 token 时 AUTH_REQUIRED）。
+
+集成（`tests/integration/test_oauth_transport.py::test_transport_bearer_forwarded_over_http_public_oauth`，
+参照编排侧探针、用仓库既有 `_MockPlatform` fixture）：
+
+- 起真实 `python -m zixinova_mcp --http --public --oauth` 子进程 + 真实
+  `streamable_http_client`（mcp 2.3.0 签名：Bearer 头挂在调用方
+  `httpx2.AsyncClient(headers=...)`，非 client 参数）；
+- 带 Bearer：`zixinova_account_status` 返回 `status=ok`、
+  `token_source=authorization_header`，且 mock platform 真实观测到
+  `("GET", "/api/oauth2/account", MOCK_ACCESS_TOKEN)`（Bearer 确已转发 upstream）；
+- 不带 Bearer：AUTH_REQUIRED，upstream 账号请求数不增（fail-closed）。
+
+### 25.6 全量 pytest 真实结果
+
+| 命令 | 修复前基线 | 修复后 |
+| --- | --- | --- |
+| `uv run pytest -q` | 149 passed / 1 skipped | **161 passed / 1 skipped** |
+| `uv run pytest tests/unit tests/contract tests/integration -q` | 112 passed | **124 passed** |
+| `uv run pytest -q tests/qa/test_security_no_leak.py` | 6 passed | **6 passed** |
+
+唯一 skip 仍为 `tests/qa/test_official_links.py:108`（设计允许），无新增 skip。
