@@ -331,7 +331,7 @@ async def test_default_mode_still_uses_legacy_dashboard_endpoints(
                     {"id": 5, "name": "legacy", "status": 1, "key": "sk-x123456"}]}
             return {"success": True, "data": {"id": 6}}
         if path == "/api/token/6/key":
-            return {"success": True, "data": {"key": "sk-legacyfullkey123456"}}
+            return {"success": True, "data": {"key": "sk-zxtest-legacyfullkey000000123456"}}
         if path == "/api/token/5":
             return {"success": True}
         raise AssertionError(f"unexpected path {path}")
