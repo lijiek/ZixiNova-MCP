@@ -586,3 +586,117 @@ MCP 发出的 12 条请求中 9 条 `/api/oauth2/*` **全部** `Authorization: B
 - 插件包内零凭据（connectors 无 auth；mcp.json 仅 type/url；技能正文仅含指引，无 token）。
 - 本节证据仅含截断 session-id（`13b8a9…`），非长期凭据；QA 密钥扫描通过（见 §22.6 执行记录：
   `pytest tests/qa/test_security_no_leak.py` 全绿）。
+
+## 23. 宿主自动收养链路 + 可搜索性结论 + 双通道复测（2026-12-16）
+
+### 23.1 `watchLocalCreatedPlugins` 触发条件（app.asar 反编译代码依据）
+
+反编译基线：`/Applications/WorkBuddy.app/Contents/Resources/app.asar`（mtime 2026-12-10 18:22，
+运行中宿主 09:13 启动，同一二进制）→ `npx @electron/asar extract` → 以下行号为反编译产物
+`main/*.js` 内字符串偏移定位（混淆单行文件，按符号+偏移引用）：
+
+- **监听对象**：`watchLocalCreatedPlugins`（`main/module.app-server.js` @58394 起）用
+  `fs.watchFile`（500ms 轮询 + 200ms debounce）监听
+  `~/.workbuddy/plugins/marketplaces/workbuddy-plugins-local/.codebuddy-plugin/marketplace.json`
+  （常量 `l.x` = `workbuddy-plugins-local`，`main/wecom-skill-policy.js` `exports.x → S`）。
+  触发 = 文件签名（`ino:mtimeMs:size`）在 watcher 存活期间**发生变化**；watcher 启动时以
+  当前签名初始化，启动本身不触发。
+- **启用门**：adopt 前置 `enabled: () => gate.value() === true`。gate =
+  `createPluginMarketGate`：env `WORKBUDDY_PLUGIN_MARKETPLACE`（=1 强制开 / =0 强制关，本机
+  进程 env 无此变量，`ps eww` 已核）→ 否则取远程产品配置
+  `productFeatures.PluginMarketplace`（`main/connector-harness-marketplace.js`
+  `isPluginMarketplaceEnabled`：`features.PluginMarketplace === true`）+ 账号资格
+  （`resolvePluginMarketplaceAccountEligibility`：userId 为 `default` 直接 eligible）。
+  当日产品快照日志含 `"PluginMarketplace":true`（主进程日志 WorkbuddyAuthProductCoordinator
+  ResolvedProductSnapshot）→ **静态证据 gate 应为 true**。
+- **watcher 启动时机（为何当日未触发）**：非 app 启动即启。`watchLocalCreatedPlugins` 仅在
+  `createPluginMarketServiceForRuntime`（@85900）内调用，该函数由惰性 getter
+  `getPluginMarketService()`（@674923）首次调用时创建；启动路径是
+  `ensurePluginMarketSubscription()`：`gate===true && pluginRuntimeService 存在 → getPluginMarketService()`。
+  实证：4 天主进程日志 `[PluginMarket]` 业务行（如 `installed packages scanned`）为 0 条，
+  `[PluginMarketMigration]` 亦 0 条 → 当前宿主进程内 plugin-market 服务/watcher 未实例化。
+- **adopt 语义（关键坑）**（`createLocalPluginOps.adopt`，@60688 起）：
+  - `~/.workbuddy/plugins/.local-plugins-seen.json` **不存在** → 第一次 adopt 只写基线
+    （把当前已注册插件全部记为 seen），**不安装**；
+  - seen 文件存在且不含某插件名 → `install(name)`（内部先 `addPluginMarketplace` 注册本地
+    市场再 `installPlugins`，自包含，无需预注册 known_marketplaces）。
+  - 第二触发路径：`listMine`（`computeListMine` @77516）→ `adoptNewlyRegistered` —— 打开
+    插件页「我创建的」列表也会触发 adopt。
+
+**本任务动作与实证**：
+1. 写入 `~/.workbuddy/plugins/.local-plugins-seen.json` = `[]`（seen 基线已种下，此后任何
+   adopt 触发都会安装未 seen 的 zixinova-mcp）；
+2. `known_marketplaces.json` 新增 `workbuddy-plugins-local` directory 条目（仅此一条，
+   source.path 指向本地市场目录）；
+3. 真实签名变化两次：14:32 首次注册（宿主运行中，未触发 adopt）、本任务 `touch` +
+   register 重写（v1.0.0→1.0.1）——**两次均未触发 adopt**（seen 文件仍 `[]`、当日
+   `[PluginMarket]` 日志 0 条、MCP-Reconcile 计数不变）。
+   **结论：收养在当前运行中的宿主不可触发（服务未实例化），不重启无法验证。**
+   重启后按代码行为：runtime ready + gate true → watcher 激活；此后 marketplace.json 任何
+   签名变化或打开插件页（listMine）→ seen=[] 已种 → 自动安装 zixinova-mcp v1.0.1。
+
+### 23.2 可搜索性结论：本地市场插件**不进** `search_plugins`
+
+代码依据（`main/module.app-server.js` / `main/server.js`）：
+
+- `search_plugins`（plugin 模式）→ `catalog.search` → `api.search` → 远程市场 HTTP
+  `wb-plugins/search`（@160295 / `async search(t){return requireGate(),page(await e.api.search(t))}` @79084）。
+  本地目录市场插件只出现在 `listMine`（`computeListMine` 合并 `readLocalPlugins()`，
+  `origin:"custom"`，`installed:false`）与 `detail` 的本地兜底（`resolveLocalDetailMiss` →
+  `tryLocalCreatedDetail`，@71952 起），**不在远程搜索结果里**。
+- `suggest_plugin_install` 强制 `pluginId` 必须来自本会话最近一次 `search_plugins` 结果
+  （`registry.getDiscoveredCandidates`，否则报 `every pluginId must come from this session's
+  latest search_plugins results`，`main/server.js` @3126292 起）→ 推荐安装链路对本插件**不可用**。
+- `search_and_install_skills` 也只搜云端技能（`searchCloudSkills`，`main/server.js` @4298183），
+  本地市场技能不进。
+
+因此「说一句话就自动安装」**依赖不了 search_plugins**，确定性路径为：
+
+- **路径 1（市场手动一键）**：WorkBuddy 插件页 → 「我创建的」分区（i18n key
+  `pluginMarket.mine.section.custom`，渲染层 zh-cn-Cawse3r8.js）→ 「智信创达模型接入」
+  → 点「安装」；该分区数据来自 `listLocalCreated`（已注册未安装的本地插件也在列）。
+- **路径 2（零安装，手填 URL）**：WorkBuddy 设置 → 「MCP 服务器」（`mcp.title`）→
+  「添加 MCP」（`mcp.addServer` → 表单「添加 MCP 服务器」`mcp.form.titleNew`）→
+  「服务器 URL」填 `https://zixinova.com/api/mcp`（`mcp.form.url`，placeholder
+  `https://example.com/mcp`）→ 添加。等效于宿主 `~/.workbuddy/mcp.json` 的
+  `streamableHttp` 方言。另：编排侧已把 `zixinova-remote` 条目写入 `~/.workbuddy/mcp.json`
+  （14:44），宿主 14:17 后无 reconcile，**该条目（连同修好的 stdio `zixinova`）将在宿主
+  下次 reconcile（重启或 MCP 设置操作）时生效**。
+
+技能 `skills/zixinova/SKILL.md` description 已补安装意图触发词（「安装 ZixiNova MCP」「安装
+智信创达插件」等，中英双语），正文补「用户要安装本插件」的引导（v1.0.1，validate+register exit 0）。
+
+### 23.3 双通道冒烟（真实跑，证据 `.agents/verification/logs/23_*.json`）
+
+- 远程 `https://zixinova.com/api/mcp`（复跑 `.agents/verification/probe_public_endpoint.py`，
+  exit 0，PROBE OK）：initialize HTTP 200 + `mcp-session-id` 签发，server name `zixinova-mcp`；
+  tools/list 恰为 3 个白名单工具（`zixinova_open_official` / `zixinova_list_models` /
+  `zixinova_get_integration_guide`）；`list_models` 调用 ok（62 个模型，is_error=false）；
+  6 个账号工具逐一返回 `PUBLIC_MODE_DISABLED`；429 限流证据沿用
+  `logs/public_endpoint_burst.txt`（36 并发 9×429）。
+- stdio（ENOENT 消除证明）：按宿主 `~/.workbuddy/mcp.json` 的**原样命令**
+  `/Users/jienl/.local/bin/uv --directory /Users/jienl/workspaces/ZixiNova-MCP run zixinova-mcp`
+  起 stdio 客户端：initialize 2025-11-25、server `zixinova-mcp`、**9 个工具全列**、
+  `zixinova_open_official` 调用成功（exit 0）。
+
+### 23.4 安全
+
+- 插件包内零凭据（connectors 无 auth，mcp.json 仅 type/url，技能正文无 token/密钥）。
+- QA 密钥扫描：`uv run pytest -q tests/qa/test_security_no_leak.py` → **6 passed**。
+- 本节证据文件仅含端点响应摘要，无凭据。
+
+### 23.5 给 Owner 的最终操作步骤（结论）
+
+「自动安装」当前做不到零操作（见 23.2：本地插件不进 search_plugins；收养 watcher 在本会话
+未实例化，见 23.1）。确定性路径按优先级：
+
+1. **零安装（最简，无需装插件）**：重启 WorkBuddy（或打开 设置 → MCP 服务器 做任意一次
+   触发 reconcile 的操作）→ 已预置的 `zixinova-remote`（`https://zixinova.com/api/mcp`，
+   3 个只读工具）自动生效；也可在该页「添加 MCP」手填同一 URL。已验证：端点真实可用
+   （23.3 远程）。**未验证**：宿主会话内连接器加载。
+2. **装插件（要技能与图标）**：重启 WorkBuddy → 打开插件页「我创建的」→「智信创达模型接入」
+   → 点「安装」（一次点击）。按代码，打开该页即触发 adopt（seen=[] 已种），也可能在重启后
+   由 watcher 自动装上（后者依赖宿主行为，未验证）。已验证：插件包 validate/register 通过、
+   市场清单 v1.0.1 已注册。
+3. 全量 9 工具账号通道：宿主 `zixinova` stdio 条目已改为 uv 绝对路径（编排侧），重启/
+   reconcile 后由宿主拉起；命令本身已真实验证 9 工具（23.3 stdio）。
