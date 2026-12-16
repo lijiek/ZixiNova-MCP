@@ -193,6 +193,32 @@ def test_username_exists_probe(mock_base):
     assert c.check_username_exists("nobody-here") == "no"
 
 
+def test_check_username_exists_urlencodes_query_injection(monkeypatch):
+    """IND-3: the username must be urlencoded exactly like send_verification —
+    raw ``&`` / ``#`` / space in the username must not inject extra query
+    parameters into the probe request."""
+    import urllib.parse
+
+    c = ZixiNovaClient(base_url="https://www.zixinova.com")
+    captured: dict[str, str] = {}
+
+    def fake_request(self, method, path, *, json_body=None):
+        captured["path"] = path
+        return {"success": True, "data": False}
+
+    monkeypatch.setattr(ZixiNovaClient, "_request", fake_request, raising=False)
+    for evil in ["a&b", "a#b", "a b", "a&registered=true#x", "a+b c"]:
+        assert c.check_username_exists(evil) == "no"
+        expected = f"/api/user/exists?username={urllib.parse.quote(evil, safe='')}"
+        assert captured["path"] == expected, evil
+        # the query value stays one opaque encoded chunk: no raw separator
+        # characters survive, so no extra query parameter can be injected
+        query_value = captured["path"].split("username=", 1)[1]
+        assert "&" not in query_value
+        assert "#" not in query_value
+        assert " " not in query_value
+
+
 # --------------------------------------------------------------- B-4 ----------
 
 def test_allowlist_official_domains_allowed():

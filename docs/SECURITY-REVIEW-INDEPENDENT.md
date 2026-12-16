@@ -83,3 +83,18 @@
 - 本报告不含任何真实凭据/token/密码；所有示例值均为 `***`、`oat_***` 或合成前缀形态。
 - 评审过程未修改任何 src/、tests/、docs/ 既有文件；探针脚本位于 /tmp（不入库）。
 - 评审基线：main @ df7ce40（本分支 Orca/zix-sec-review 已 ff 到同一 commit 后仅新增本报告）。
+
+---
+
+## 八、评审后处置结果（2026-12-16 追加；以上 §一–§七 评审原文未改动）
+
+处置分支：`Orca/zix-ind1-fix`；处置 commit：**`6488f0e`**（fix(security): IND-1 verification-code self rate limiting (R7) + IND-3 username urlencode）。
+
+| ID | 处置状态 | 说明 |
+|---|---|---|
+| IND-1 | **已修复（P2 清零）** | 按 §8/R7 口径实现 MCP 侧自限流：每邮箱 60s 冷却、单回环会话 ≤3 次、连续 5 次验证码错误作废该 email 流程（后续即使验证码正确也拒绝）；`rate_limited` 审计事件首次真实触发（每次拒绝均写审计，不含 email/验证码）。限流状态仅存进程内存，重启清空。实现于 `src/zixinova_mcp/ratelimit.py`（新增），接线 `server.py:612-661`、`loopback.py:193-201`（429+RATE_LIMITED）。明细见 SECURITY-REMEDIATION.md「独立评审处置：IND-1 / IND-3」节。验证：`uv run pytest -q` → 175 passed, 1 skipped（新增 14 项限流/作废/审计/互不影响用例）；`uv run pytest -q tests/qa/test_security_no_leak.py` → 6 passed；`bash tests/qa/run_acceptance.sh` → 双轮 PASS + IDEMPOTENCY OK。 |
+| IND-3 | **已修复（P3）** | `zix_api.py:264-269` username 改为 `urllib.parse.quote(username, safe="")`；回归测试 `test_check_username_exists_urlencodes_query_injection`（`&`/`#`/空格/参数注入载荷）。 |
+| IND-2 | 仍为建议项（P3） | 未在本次处置范围（改 `security -i` 交互模式有兼容风险）；维持评审原文建议：评估 stdin 传入或在文档明示残余风险。 |
+| IND-4 | 仍为建议项（P3） | 未在本次处置范围（共享 client 单例异步化改造）；维持评审原文建议：保持「token 经 contextvar 即取即用」模式，引入异步上游调用时必须同步改造。 |
+
+处置者：Orca worker（Orca/zix-ind1-fix worktree）。本节仅追加，评审报告原有结论与行号取证未做任何删改。

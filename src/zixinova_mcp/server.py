@@ -36,7 +36,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.types import CallToolResult, TextContent
 from pydantic import Field
 
-from . import audit, config, loopback, oauth_client
+from . import audit, config, loopback, oauth_client, ratelimit
 from .keychain import CredentialStore
 from .redact import SafeToolError, mask_key, redact_dict, redact_exception, redact_text, redact_value
 from .zix_api import (
@@ -606,6 +606,16 @@ def build_server(public: bool | None = None, oauth: bool | None = None) -> MCPSe
             # B-3: email joins password + verification_code on the SAME local
             # loopback page; the page's "send code" button posts the email to a
             # token-protected local endpoint which triggers the upstream mail.
+            # IND-1 (R7): that endpoint is self-throttled here — 60s cooldown
+            # per email and <=3 sends per loopback session, plus a voided-flow
+            # refusal once 5 consecutive wrong codes were submitted.
+            throttle = ratelimit.SendCodeThrottle()
+
+            def _send_code_throttled(address: str) -> None:
+                ratelimit.code_failures.check(address)
+                throttle.gate(address)
+                client.send_verification(address)
+
             submitted = loopback.collect_credentials(
                 title="ZixiNova 注册 / Register 智信创达",
                 fields=[
@@ -620,7 +630,7 @@ def build_server(public: bool | None = None, oauth: bool | None = None) -> MCPSe
                      "secret": False},
                 ],
                 timeout=config.human_timeout(),
-                send_code=client.send_verification,
+                send_code=_send_code_throttled,
             )
             if not submitted:
                 return {
@@ -631,13 +641,24 @@ def build_server(public: bool | None = None, oauth: bool | None = None) -> MCPSe
             email = (submitted.get("email") or "").strip()
             if not email:
                 return {"status": "error", "error": "本地页面未填写邮箱 / email missing."}
-            client.register(
-                username=username,
-                password=submitted.get("password", ""),
-                email=email,
-                verification_code=submitted.get("verification_code", ""),
-                aff_code=aff_code,
-            )
+            try:
+                # IND-1 (R7): a flow voided by 5 wrong codes refuses to
+                # continue even when the submitted code is now correct.
+                ratelimit.code_failures.check(email)
+                client.register(
+                    username=username,
+                    password=submitted.get("password", ""),
+                    email=email,
+                    verification_code=submitted.get("verification_code", ""),
+                    aff_code=aff_code,
+                )
+            except ratelimit.RateLimitError:
+                raise  # already audited inside ratelimit; not a new wrong-code
+            except SafeToolError as exc:
+                if ratelimit.looks_like_code_error(str(exc)):
+                    ratelimit.code_failures.record_failure(email)
+                raise
+            ratelimit.code_failures.record_success(email)
             creds.set("username", username)
             audit.log_event("register_submit", tool="register", outcome="success",
                             actor=username)

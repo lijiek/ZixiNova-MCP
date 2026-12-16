@@ -261,7 +261,12 @@ class ZixiNovaClient:
         we probe a common one and honestly report 'unknown' when unavailable.
         """
         try:
-            payload = self._request("GET", f"/api/user/exists?username={username}")
+            payload = self._request(
+                "GET",
+                # IND-3: quote the username exactly like send_verification —
+                # unencoded &/#/space would inject extra query parameters.
+                f"/api/user/exists?username={urllib.parse.quote(username, safe='')}",
+            )
         except SafeToolError:
             return "unknown"
         if isinstance(payload, dict):

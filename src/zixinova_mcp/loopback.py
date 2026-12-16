@@ -36,7 +36,7 @@ from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
-from . import audit, config
+from . import audit, config, ratelimit
 
 _PAGE_STYLE = (
     "<style>body{font-family:-apple-system,sans-serif;max-width:560px;margin:48px auto;"
@@ -190,6 +190,15 @@ def _make_handler(state: _LoopbackState, mode: str, title: str,
                     try:
                         send_code(email)
                         self._send_html("验证码已发送，请查收邮箱 / verification code sent")
+                    except ratelimit.RateLimitError:
+                        # IND-1 (R7): MCP-side self throttle — structured 429
+                        # carrying the stable RATE_LIMITED code only; the
+                        # email value itself is never echoed back.
+                        self._send_html(
+                            "发送受限 (RATE_LIMITED)：请求过于频繁，请稍后再试 / "
+                            "rate limited: too many requests, try again later",
+                            status=429,
+                        )
                     except Exception:  # noqa: BLE001 - never echo upstream errors
                         self._send_html("发送失败，请稍后重试 / failed to send, try again")
                 else:
