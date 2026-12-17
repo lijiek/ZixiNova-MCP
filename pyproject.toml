@@ -1,7 +1,7 @@
 [project]
 name = "zixinova-mcp"
-version = "0.1.0"
-description = "ZixiNova (智信创达) official MCP Server - stdio + Streamable HTTP"
+version = "0.1.1"
+description = "ZixiNova official MCP server — model access for AI agents (stdio + Streamable HTTP)"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
@@ -12,8 +12,8 @@ dependencies = [
 
 [project.urls]
 Homepage = "https://zixinova.com/"
-Repository = "https://gitee.com/lijieking/ZixiNova-MCP"
-Issues = "https://gitee.com/lijieking/ZixiNova-MCP/issues"
+Repository = "https://github.com/lijiek/ZixiNova-MCP"
+Issues = "https://github.com/lijiek/ZixiNova-MCP/issues"
 
 [project.scripts]
 zixinova-mcp = "zixinova_mcp.__main__:main"

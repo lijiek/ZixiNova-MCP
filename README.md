@@ -1,253 +1,291 @@
-# ZixiNova MCP —— 智信创达官方 MCP Server
+# ZixiNova MCP — Official MCP Server by ZixiNova (智信创达)
 
-让 AI 助手（WorkBuddy、Cursor、Claude Code、Cherry Studio、VS Code 等）在用户问「大模型怎么接入」「怎么申请 API Key」「智信创达是什么」「有哪些模型、贵不贵」时，直接给出智信创达（ZixiNova）官方入口：官方页面、注册/登录、模型与价格、OpenAI/Anthropic 兼容接入参数，并最终拿到可用的 API Key。
+<!-- mcp-name: io.github.lijiek/zixinova-mcp -->
 
-- 官网：<https://zixinova.com/>
-- 注册：<https://www.zixinova.com/register>
-- 登录：<https://www.zixinova.com/login>
-- 控制台 API 令牌：<https://www.zixinova.com/console/token>
-- API 文档：<https://www.zixinova.com/docs>
-- 联系我们：info@zixinova.com
+Let AI assistants (WorkBuddy, Cursor, Claude Code, Cherry Studio, VS Code, …) answer questions like
+"how do I connect to an LLM", "how do I get an API key", "what is ZixiNova", or "which models are
+available and what do they cost" with the official ZixiNova entry points: official pages,
+register/login, the model & pricing catalog, OpenAI/Anthropic-compatible integration parameters —
+and finally a working API key.
 
-> 本 README 已与 main 实际代码（merge 9de8733）核对：包名、依赖、许可证、CLI 参数、HTTP 默认端口、9 个工具名均来自真实 `tools/list` 实测；测试与传输验证证据见 [docs/verification.md](docs/verification.md)，本文不复述其数字。
+- Website: <https://zixinova.com/>
+- Register: <https://www.zixinova.com/register>
+- Log in: <https://www.zixinova.com/login>
+- Console (API tokens): <https://www.zixinova.com/console/token>
+- API docs: <https://www.zixinova.com/docs>
+- Contact: info@zixinova.com
 
-## 能力清单
+> This README matches the actual code on `main`: package name, dependencies, license, CLI flags,
+> default HTTP port, and the 9 tool names below all come from real `tools/list` runs. Test and
+> transport-verification evidence lives in [docs/verification.md](docs/verification.md); this file
+> does not repeat its numbers.
 
-| 能力 | 说明 | 对应场景 |
+## Capabilities
+
+| Capability | What it does | Typical scenario |
 |---|---|---|
-| 官方入口直达 | 返回官方域名页面链接（首页/注册/登录/控制台令牌页/API 文档），Agent 就地弹出，不出现第三方劫持链接 | 首次接入、引流 |
-| 账号状态识别 | 判定新用户/老用户：已登录→直接可用；未登录且账号不存在→引导注册；账号存在未登录→登录 | 新老用户分流 |
-| 注册（人工在环） | 走官方注册流程；站点开启邮箱验证（`email_verification=true`），Agent 请求验证码→用户查邮箱→回填完成注册 | 新用户 |
-| 登录 | 凭据经本机回环页面输入，存入 macOS Keychain（降级：0600 加密文件），**不进入模型上下文** | 老用户 |
-| API Key 管理 | 创建命名 Key、列表（掩码展示）、按需吊销；副作用操作先说明、经确认才执行 | 开发者 |
-| 模型与价格 | 拉取模型列表与 token 计费价格，给出对比与推荐 | 选型比价 |
-| 接入参数 | OpenAI 兼容 `base_url`、Anthropic 兼容端点、鉴权头与各客户端配置片段 | 开发者接入 |
-| 双传输 | stdio（本地 `mcp.json` 启动）+ Streamable HTTP（远程托管，托管地址待 Owner 拍板） | 多客户端 |
+| Official entry points | Returns official zixinova.com page links (home / register / login / console tokens / API docs); the agent opens them in place — never third-party hijacked links | First contact, onboarding |
+| Account state detection | Distinguishes new vs. returning users: logged in → ready to use; not logged in and account unknown → guide to register; account exists → log in | User routing |
+| Registration (human-in-the-loop) | Uses the official signup flow; the site enforces email verification — the agent requests a code, the user reads it from their mailbox and enters it | New users |
+| Login | Credentials are entered on a local loopback page and stored in the macOS Keychain — never in the model context | Returning users |
+| API key management | Create named keys, list (masked), revoke on demand; side-effectful actions always require explicit confirmation | Developers |
+| Models & pricing | Fetches the live model catalog with token pricing, compares and recommends | Model selection |
+| Integration parameters | OpenAI-compatible `base_url`, Anthropic-compatible endpoints, auth headers, copy-paste snippets per client | Developer onboarding |
+| Dual transport | stdio (launched via local `mcp.json`) + Streamable HTTP (remote hosting) | All clients |
 
-## 安装与启动
+## Installation & startup
 
-依赖（与 `pyproject.toml` 一致）：Python ≥ 3.11、`mcp>=1.2.0`（实测运行 2.3.0 官方 Python SDK）、`httpx>=0.27`；用 [uv](https://docs.astral.sh/uv/) 管理运行最简单。仅支持 stdio 且想走 Node 生态的客户端可用 `npx mcp-remote` 桥接（见客户端接入表）。
+Requirements (matching `pyproject.toml`): Python ≥ 3.11, `mcp>=1.2.0` (verified against the official
+Python SDK 2.3.0), `httpx>=0.27`. [uv](https://docs.astral.sh/uv/) is the easiest way to run it.
+stdio-only clients on the Node ecosystem can bridge the remote HTTP endpoint with `npx mcp-remote`
+(see the client table below).
 
-### 方式一：uvx（Python 包，发布后可用）
+### Option 1: uvx (Python package, on PyPI)
 
 ```bash
-# 包名 zixinova-mcp（pyproject.toml [project.name]），入口 zixinova-mcp（[project.scripts]）
-# 发布到 PyPI 后：
+# Package: zixinova-mcp ([project.name]), entry point: zixinova-mcp ([project.scripts])
 uvx zixinova-mcp
-# 未发布/仓库本地运行（与工具内置接入片段一致）：
+# Run from a local checkout instead:
 uv --directory /path/to/ZixiNova-MCP run zixinova-mcp
-# 或仓库目录内：
+# or inside the repository:
 uv run zixinova-mcp
 ```
 
-### 方式二：npx（仅支持 stdio 的客户端，桥接远程 HTTP）
+### Option 2: npx (stdio-only clients, bridging remote HTTP)
 
-MCP server 本体是 Python 包（npm 上无同名包，请勿使用未发布的 `npx zixinova-mcp`）；只有 stdio 的客户端用 `mcp-remote` 桥接 HTTP 端点：
+The MCP server itself is a Python package (there is no `zixinova-mcp` on npm — do not run an
+unpublished npm package under that name). stdio-only clients bridge the HTTP endpoint:
 
 ```bash
 npx mcp-remote http://127.0.0.1:8765/mcp
 ```
 
-完整说明见 [docs/client-configs/mcp-remote-remote-bridge.md](docs/client-configs/mcp-remote-remote-bridge.md)。
+Full notes: [docs/client-configs/mcp-remote-remote-bridge.md](docs/client-configs/mcp-remote-remote-bridge.md).
 
-### 本地 stdio 启动
+### Local stdio startup
 
-stdio 是默认传输，客户端通过 `mcp.json` 拉起，无需手动运行：
+stdio is the default transport: clients launch it via `mcp.json`, no manual start needed.
 
 ```bash
-zixinova-mcp            # 无参数即 stdio
+zixinova-mcp            # no arguments → stdio
 ```
 
-### HTTP 启动（Streamable HTTP）
+### HTTP startup (Streamable HTTP)
 
 ```bash
-zixinova-mcp --http     # 默认监听 127.0.0.1:8765，端点路径 /mcp
+zixinova-mcp --http     # listens on 127.0.0.1:8765 by default, endpoint path /mcp
 ```
 
-### 公网端点（public mode，匿名只读）
+### Public endpoint (public mode, anonymous read-only)
 
-公网部署 `https://zixinova.com/api/mcp` 运行在 **匿名只读模式**：只暴露 3 个无需账号的工具
-（`zixinova_open_official` / `zixinova_list_models` / `zixinova_get_integration_guide`），
-账号类工具（注册/登录/API Key 管理）不出现在 tools/list，直接调用返回结构化错误
-`PUBLIC_MODE_DISABLED` 并引导去官方站；凭据绝不经过公网服务器（不启动回环页面、不读写
-Keychain、不发 register/login/token 写请求）。需要完整账号能力请改用本地 stdio 模式。
+The public deployment `https://zixinova.com/api/mcp` runs in **anonymous read-only mode**: it
+exposes only 3 tools that need no account (`zixinova_open_official`, `zixinova_list_models`,
+`zixinova_get_integration_guide`). Account tools (register / login / API key management) do not
+appear in `tools/list`; calling them directly returns the structured error `PUBLIC_MODE_DISABLED`
+with guidance to the official site. No user credentials ever pass through the public server (no
+loopback page, no Keychain access, no register/login/token writes). For full account capabilities,
+use the local stdio mode.
 
 ```bash
-# 本地体验 public mode（与公网端点同口径）：
+# Try public mode locally (same behavior as the public endpoint):
 ZIXINOVA_PUBLIC_MODE=1 uv run zixinova-mcp --http
-# 或
+# or
 uv run zixinova-mcp --http --public
 ```
 
-部署状态以实际部署回报为准；部署手册见 [ops/DEPLOY-PUBLIC.md](ops/DEPLOY-PUBLIC.md)，
-安全口径见 [docs/SECURITY.md](docs/SECURITY.md)「公网部署（public mode）」一节。
+Deployment manual: [ops/DEPLOY-PUBLIC.md](ops/DEPLOY-PUBLIC.md); security model: the "public
+deployment (public mode)" section of [docs/SECURITY.md](docs/SECURITY.md).
 
-### OAuth 模式（OAuth 2.1 + PKCE，账号工具不再收用户名/密码）
+### OAuth mode (OAuth 2.1 + PKCE — account tools never receive usernames/passwords)
 
-Owner 决策（2026-12-16）：账号类能力不靠「用户密码经过 MCP 服务器」实现。`--oauth` 模式下：
+Design decision (2026-12-16): account capabilities do **not** rely on user passwords passing
+through the MCP server. In `--oauth` mode:
 
-- `zixinova_login` 不再弹本地密码页面，而是打开系统浏览器跳转平台授权端点
-  `https://zixinova.com/oauth/authorize`（PKCE S256：本地生成 `code_verifier`，
-  `state` 随机 + 一次性 + TTL ≤ 10 分钟）；**密码只在平台官方页面输入，绝不经过
-  MCP 进程、不进入模型上下文**；
-- 平台回调到本机固定回调地址 `http://127.0.0.1:8642/oauth/callback`
-  （redirect_uri 为平台精确白名单值，`ZIXINOVA_OAUTH_CALLBACK_PORT` 可覆盖；
-  只监听回环，校验 state / Host / Origin，重放与伪造请求一律 403/410）；
-  授权流程需用户在平台同意页**点击一次「Authorize」**，拒绝时回调携带
-  `error=access_denied`（MCP 已兼容）；
-- 用 `code + code_verifier` 向 `POST /oauth/token` 兑换 token，token 只存
-  macOS Keychain（降级 0600 文件），不打印、不写日志、不作为工具参数；
-- 账号类工具从两处读取 token：HTTP 传输场景读标准 MCP `Authorization: Bearer`
-  请求头（由 MCP 客户端持有），stdio 场景读本机 Keychain；无有效 token 时返回
-  结构化 `AUTH_REQUIRED` / `AUTH_EXPIRED` + 官方登录/授权入口引导，**不要求用户把
-  密码贴给模型**；
-- 账号类工具（account_status / create / list / revoke）用该 token 调平台 OAuth 2.1
-  **受保护资源端点** `GET /api/oauth2/account`、`POST /api/oauth2/account/keys`、
-  `DELETE /api/oauth2/account/keys/:id`（仅 `Authorization: Bearer` 头，无
-  `New-Api-User` 头、无分页参数）；平台 401 `invalid_token` → `AUTH_EXPIRED`
-  （引导重新授权）、403 `insufficient_scope` → `INSUFFICIENT_SCOPE`（注明缺失
-  scope）、400 `limit_exceeded` → `KEY_LIMIT_EXCEEDED`（引导去控制台清理）、
-  404 → `KEY_NOT_FOUND`。MCP **不调用** `/oauth/introspect`（平台确认 RS 不调用
-  完全允许）；
-- 创建 Key 的完整 `sk-` 只在创建响应里返回一次：本地 stdio 模式仍经本地回环页面
-  交付一次；公网端点只返回掩码；列举永远只有平台侧掩码（`masked_key`）；
-- `zixinova_register` 只做注册引导（返回官方注册页链接）：注册本质是建账号，
-  OAuth 无法替代，请在官方站完成注册后再授权；
-- `zixinova_account_status` 改为调 `GET /api/oauth2/account` 判定是否已授权，
-  **不再探测用户名是否存在**（防账号枚举）；
-- `--public --oauth` 组合（公网端点）：3 个匿名只读工具保持可用且无需 token，
-  账号类工具保留在 tools/list 但必须携带 Bearer token（公网服务器不保存任何凭据，
-  `login` 只返回「请本地授权或配置 Bearer 头」的引导）。
+- `zixinova_login` no longer opens a local password page. It opens the system browser at the
+  platform authorization endpoint `https://zixinova.com/oauth/authorize` (PKCE S256: local
+  `code_verifier`; `state` is random, single-use, TTL ≤ 10 min). **The password is only entered on
+  the official platform page — it never passes through the MCP process and never enters the model
+  context.**
+- The platform calls back to a fixed local redirect `http://127.0.0.1:8642/oauth/callback`
+  (`redirect_uri` is an exact platform allowlist value; `ZIXINOVA_OAUTH_CALLBACK_PORT` can
+  override the port; loopback only; `state` / `Host` / `Origin` are validated — replays and forged
+  requests get 403/410). The user clicks **Authorize** once on the platform consent page;
+  a denial arrives as `error=access_denied` (handled).
+- The `code + code_verifier` is exchanged at `POST /oauth/token`; the token is stored only in the
+  macOS Keychain (fallback: 0600 file), never printed, logged, or passed as a tool argument.
+- Account tools read the token from two places: the standard MCP `Authorization: Bearer` request
+  header (held by the MCP client) for HTTP transports, or the local Keychain for stdio. Without a
+  valid token they return structured `AUTH_REQUIRED` / `AUTH_EXPIRED` plus official login/authorize
+  links — **the user is never asked to paste a password to the model.**
+- Account tools (`account_status` / create / list / revoke) call the platform OAuth 2.1 protected
+  resource endpoints `GET /api/oauth2/account`, `POST /api/oauth2/account/keys`,
+  `DELETE /api/oauth2/account/keys/:id` (Bearer header only; no `New-Api-User` header, no paging
+  parameters). Platform 401 `invalid_token` → `AUTH_EXPIRED` (re-authorize), 403
+  `insufficient_scope` → `INSUFFICIENT_SCOPE` (missing scope named), 400 `limit_exceeded` →
+  `KEY_LIMIT_EXCEEDED` (clean up in the console), 404 → `KEY_NOT_FOUND`. The MCP server does **not**
+  call `/oauth/introspect` (the platform confirmed RS-side introspection is optional).
+- The full `sk-` key is returned exactly once, in the create response: local stdio mode still
+  delivers it once via the local loopback page; the public endpoint only returns the mask; listing
+  always shows only the platform-side mask (`masked_key`).
+- `zixinova_register` only provides registration guidance (a link to the official signup page):
+  creating an account cannot be replaced by OAuth — register on the official site first, then
+  authorize.
+- `zixinova_account_status` calls `GET /api/oauth2/account` to check authorization and **no longer
+  probes whether a username exists** (anti account-enumeration).
+- `--public --oauth` combination (public endpoint): the 3 anonymous read-only tools stay available
+  without a token; account tools remain in `tools/list` but require a Bearer token (the public
+  server stores no credentials; `login` only returns "authorize locally or set a Bearer header").
 
 ```bash
-# 本地 stdio + OAuth（推荐：账号能力默认形态）
+# Local stdio + OAuth (recommended default for account capabilities)
 uv run zixinova-mcp --oauth
-# 本地 HTTP + OAuth
+# Local HTTP + OAuth
 ZIXINOVA_AUTH_MODE=oauth uv run zixinova-mcp --http
-# 公网端点 + OAuth（匿名工具免 token，账号工具需 Bearer）
+# Public endpoint + OAuth (anonymous tools token-free, account tools need Bearer)
 ZIXINOVA_AUTH_MODE=oauth uv run zixinova-mcp --http --public
 ```
 
-平台侧 OAuth 端点/scope/client_id 契约**已确认**（2026-12-16，平台分支
-`feat/oauth21-mcp-authz`），结论以 [docs/PLATFORM-CONTRACT.md](docs/PLATFORM-CONTRACT.md)
-为准；端点常量集中在 `src/zixinova_mcp/config.py`。client_id 为平台幂等预置的
-固定 public client `zixinova-mcp`，MCP 不实现 RFC 7591 动态注册。
+The platform-side OAuth endpoints/scopes/client_id contract is **confirmed** (2026-12-16, platform
+branch `feat/oauth21-mcp-authz`); see [docs/PLATFORM-CONTRACT.md](docs/PLATFORM-CONTRACT.md).
+Endpoint constants live in `src/zixinova_mcp/config.py`. The `client_id` is the platform-provisioned
+fixed public client `zixinova-mcp`; the MCP server does not implement RFC 7591 dynamic registration.
 
-环境变量（均已在 config.py 定义，实测有效）：
+Environment variables (all defined in `config.py`, verified):
 
-| 变量 | 默认值 | 说明 |
+| Variable | Default | Purpose |
 |---|---|---|
-| `ZIXINOVA_HTTP_HOST` / `ZIXINOVA_HTTP_PORT` | `127.0.0.1` / `8765` | HTTP 监听地址与端口 |
-| `ZIXINOVA_API_BASE` | `https://www.zixinova.com` | 上游平台地址（测试可指向本地 mock） |
-| `ZIXINOVA_REQUEST_TIMEOUT` | `30` | 上游请求超时（秒） |
-| `ZIXINOVA_HUMAN_TIMEOUT` | `300` | 本地回环页面等待人工输入超时（秒） |
-| `ZIXINOVA_CRED_BACKEND` / `ZIXINOVA_CREDS_DIR` | `auto` / `~/.zixinova-mcp` | 凭据后端（auto/keychain/file）与降级目录 |
-| `ZIXINOVA_PUBLIC_MODE` | 关闭 | 设为 `1` 或加 `--public` 参数：公网匿名只读模式（3 个白名单工具，禁用全部账号/凭据路径） |
-| `ZIXINOVA_AUTH_MODE` | 关闭 | 设为 `oauth` 或加 `--oauth` 参数：OAuth 2.1 + PKCE 授权模式（账号工具不收密码，token 走 Keychain / Bearer 头） |
-| `ZIXINOVA_OAUTH_CLIENT_ID` | `zixinova-mcp` | OAuth client_id（平台已预置固定 public client，一般无需覆盖） |
-| `ZIXINOVA_OAUTH_CALLBACK_PORT` | `8642` | OAuth 回环回调固定端口（redirect_uri 为精确白名单值 `http://127.0.0.1:8642/oauth/callback`，平台侧需加白） |
+| `ZIXINOVA_HTTP_HOST` / `ZIXINOVA_HTTP_PORT` | `127.0.0.1` / `8765` | HTTP bind address and port |
+| `ZIXINOVA_API_BASE` | `https://www.zixinova.com` | Upstream platform base URL (tests may point to a local mock) |
+| `ZIXINOVA_REQUEST_TIMEOUT` | `30` | Upstream request timeout (seconds) |
+| `ZIXINOVA_HUMAN_TIMEOUT` | `300` | Local loopback page human-input timeout (seconds) |
+| `ZIXINOVA_CRED_BACKEND` / `ZIXINOVA_CREDS_DIR` | `auto` / `~/.zixinova-mcp` | Credential backend (auto/keychain/file) and fallback directory |
+| `ZIXINOVA_PUBLIC_MODE` | off | `1` or `--public`: anonymous read-only public mode (3 allowlisted tools; all account/credential paths disabled) |
+| `ZIXINOVA_AUTH_MODE` | off | `oauth` or `--oauth`: OAuth 2.1 + PKCE mode (account tools take no passwords; tokens via Keychain / Bearer header) |
+| `ZIXINOVA_OAUTH_CLIENT_ID` | `zixinova-mcp` | OAuth client_id (platform-provisioned fixed public client; normally no override needed) |
+| `ZIXINOVA_OAUTH_CALLBACK_PORT` | `8642` | Fixed OAuth loopback callback port (`redirect_uri` is the exact allowlist value `http://127.0.0.1:8642/oauth/callback`; the platform must allowlist it) |
 
-远程托管（与 zixinova.com 同域 `/mcp`）需 Owner 批准后由 DevOps 执行，当前 MVP 以 stdio + 本地/自托管 HTTP 为主。
+### Connectivity check
 
-### 验证连通
+Real-world `initialize` / `tools/list` / `tools/call` commands and full records for both transports
+are in the "Connectivity" section below and [docs/verification.md](docs/verification.md).
 
-stdio 与 HTTP 双传输的 `initialize` / `tools/list` / `tools/call` 实测命令与完整记录见下方「验证连通」一节与 [docs/verification.md](docs/verification.md)。
+## Client integration
 
-## 客户端接入
+**Main guide: [docs/MCP-ACCESS-GUIDE.md](docs/MCP-ACCESS-GUIDE.md)** — covers four integration
+modes (remote Streamable HTTP read-only / local stdio full-featured / WorkBuddy dual-channel /
+OAuth 2.1 + PKCE) and mainstream clients (Claude Desktop, Claude Code, Cursor, VS Code, WorkBuddy,
+Codex CLI, Cherry Studio, Trae, Feishu/Lark, Open WebUI, MCP Inspector), plus the direct
+"MCP → Base URL + API Key" path, self-check commands, and a troubleshooting table. The table below
+is a quick index; copy-paste configs live in [`docs/client-configs/`](docs/client-configs/) in
+official formats, with placeholders for all keys.
 
-**主文档：[docs/MCP-ACCESS-GUIDE.md](docs/MCP-ACCESS-GUIDE.md)** —— 覆盖四种接入方式（远程 Streamable
-HTTP 只读 / 本地 stdio 全功能 / WorkBuddy 双通道 / OAuth 2.1+PKCE）与主流客户端（Claude Desktop、
-Claude Code、Cursor、VS Code、WorkBuddy、Codex CLI、Cherry Studio、Trae、飞书/Lark、Open WebUI、
-MCP Inspector）逐一配置，以及「MCP → Base URL + API Key」直连方式、验证自检命令与排错对照表。
-下表为快速索引，配置样例统一放在 [`docs/client-configs/`](docs/client-configs/)，均为官方真实格式，
-示例中密钥一律用占位符。
-
-| 客户端 | 配置文件 | 说明 |
+| Client | Config file | Notes |
 |---|---|---|
-| WorkBuddy（优先） | `~/.workbuddy/mcp.json`（用户级）、`<项目>/.workbuddy/mcp.json`（项目级） | 入口：「插件 → MCP 服务器 → 配置 MCP」；stdio 与远程 HTTP 两套样例见 [workbuddy-mcp.json](docs/client-configs/workbuddy-mcp.json) |
+| WorkBuddy (preferred) | `~/.workbuddy/mcp.json` (user), `<project>/.workbuddy/mcp.json` (project) | Entry: Plugins → MCP servers → Configure MCP; stdio and remote HTTP samples in [workbuddy-mcp.json](docs/client-configs/workbuddy-mcp.json) |
 | Cursor | `~/.cursor/mcp.json` | [cursor.md](docs/client-configs/cursor.md) |
-| Claude Code | `claude mcp add` 或 `~/.claude.json` | [claude-code.md](docs/client-configs/claude-code.md) |
-| Cherry Studio | 设置 → MCP 服务器 | [cherry-studio.md](docs/client-configs/cherry-studio.md) |
-| VS Code | 设置 → Extensions → MCP | [vscode.md](docs/client-configs/vscode.md) |
-| 仅支持 stdio 的客户端 | `mcp-remote` 桥接远程 HTTP | [mcp-remote-remote-bridge.md](docs/client-configs/mcp-remote-remote-bridge.md) |
-| Hermes | skills + MCP 配置 | [hermes.md](docs/client-configs/hermes.md) |
+| Claude Code | `claude mcp add` or `~/.claude.json` | [claude-code.md](docs/client-configs/claude-code.md) |
+| Cherry Studio | Settings → MCP servers | [cherry-studio.md](docs/client-configs/cherry-studio.md) |
+| VS Code | Settings → Extensions → MCP | [vscode.md](docs/client-configs/vscode.md) |
+| stdio-only clients | `mcp-remote` bridges remote HTTP | [mcp-remote-remote-bridge.md](docs/client-configs/mcp-remote-remote-bridge.md) |
+| Hermes | skills + MCP config | [hermes.md](docs/client-configs/hermes.md) |
 
-## 工具一览
+## Tools
 
-> 工具描述内嵌中英文意图与触发词，覆盖「模型接入 / 申请 APIKEY / 模型价格」类意图（完整矩阵见 [docs/TRIGGER-KEYWORDS.md](docs/TRIGGER-KEYWORDS.md)）。
+> Tool descriptions embed English and Chinese intents and trigger phrases covering
+> "model access / get an API key / model pricing" style intents (full matrix:
+> [docs/TRIGGER-KEYWORDS.md](docs/TRIGGER-KEYWORDS.md)).
 
-> 下表为 `tools/list` 实测结果（stdio 与 Streamable HTTP 均已验证，记录见 docs/verification.md），共 9 个工具，顺序稳定。
+> The table below is the verified `tools/list` result (verified on both stdio and Streamable HTTP;
+> see docs/verification.md) — 9 tools, stable order.
 
-| 工具 | 作用 | 关键参数 | 副作用 |
+| Tool | What it does | Key parameters | Side effects |
 |---|---|---|---|
-| `zixinova_open_official` | 返回官方域名链接矩阵（首页/模型价格页/注册/登录/控制台令牌页/API 文档），全部 zixinova.com | 无 | 否 |
-| `zixinova_account_status` | 判定本机凭据状态：not_logged_in / logged_in / credentials_needed；可选检查用户名是否已注册（不涉密码） | `check_username?` | 否 |
-| `zixinova_register` | 官方注册：发邮箱验证码 → 本地回环页面回填验证码与密码（人工在环，不经过 AI 对话） | `username`、`email`、`confirm`、`aff_code?` | 是，需 `confirm=true` |
-| `zixinova_login` | 登录：密码经本地 127.0.0.1 回环页面输入，access_token 存本机凭据库 | `username?` | 否（写本机凭据库） |
-| `zixinova_list_models` | 实时模型列表与价格（按输入价升序），比价推荐；登录后补充用户可用模型 | 无 | 否 |
-| `zixinova_create_api_key` | 创建命名 API Key：返回掩码，完整 Key 仅经本地回环页面交付一次 | `name`、`confirm`、`deliver_full_key?` | 是，需 `confirm=true` |
-| `zixinova_list_api_keys` | 列出全部 Key（掩码）；`show_full_key=true` 时完整 Key 经本地回环页面交付 | `show_full_key?` | 否 |
-| `zixinova_revoke_api_key` | 吊销 Key，立即生效且不可恢复 | `key_id`、`confirm` | 是，需 `confirm=true` |
-| `zixinova_get_integration_guide` | OpenAI/Anthropic 兼容接入参数 + Cherry Studio / Cursor / Claude Code / WorkBuddy 可复制片段 | `client_name?`（openai\|anthropic\|cherry_studio\|cursor\|claude_code\|workbuddy） | 否 |
+| `zixinova_open_official` | Returns the official-domain link matrix (home / model pricing / register / login / console tokens / API docs), all zixinova.com | none | no |
+| `zixinova_account_status` | Local credential state: not_logged_in / logged_in / credentials_needed; optional username-exists check (no password involved) | `check_username?` | no |
+| `zixinova_register` | Official signup: sends an email verification code → user enters the code and password on the local loopback page (human-in-the-loop, never in the AI conversation) | `username`, `email`, `confirm`, `aff_code?` | yes, requires `confirm=true` |
+| `zixinova_login` | Login: the password is entered on a local 127.0.0.1 loopback page; the access token is stored in the local credential store | `username?` | no (writes local credential store) |
+| `zixinova_list_models` | Live model catalog with pricing (sorted by input price ascending), comparison and recommendations; after login, includes user-available models | none | no |
+| `zixinova_create_api_key` | Create a named API key: returns the mask; the full key is delivered exactly once via the local loopback page | `name`, `confirm`, `deliver_full_key?` | yes, requires `confirm=true` |
+| `zixinova_list_api_keys` | List all keys (masked); with `show_full_key=true` the full key is delivered once via the local loopback page | `show_full_key?` | no |
+| `zixinova_revoke_api_key` | Revoke a key; effective immediately and irreversible | `key_id`, `confirm` | yes, requires `confirm=true` |
+| `zixinova_get_integration_guide` | OpenAI/Anthropic-compatible parameters + copy-paste snippets for Cherry Studio / Cursor / Claude Code / WorkBuddy | `client_name?` (openai\|anthropic\|cherry_studio\|cursor\|claude_code\|workbuddy) | no |
 
-典型调用顺序（server instructions 同口径）：`zixinova_open_official` → `zixinova_account_status` 判定新/老用户 →（新用户）`zixinova_register` /（老用户）`zixinova_login` → `zixinova_list_models` 比价 → `zixinova_create_api_key` → `zixinova_get_integration_guide`。
+Typical call order (mirrors the server instructions): `zixinova_open_official` →
+`zixinova_account_status` (new vs. returning user) → (new) `zixinova_register` / (returning)
+`zixinova_login` → `zixinova_list_models` (compare pricing) → `zixinova_create_api_key` →
+`zixinova_get_integration_guide`.
 
-> 上表为默认模式（既非 public 也非 oauth）的工具形态。`--oauth` 模式下工具名不变但形态不同：`zixinova_register` 只返回官方注册页引导（无参数、无副作用），`zixinova_login` 发起浏览器 OAuth 授权（无参数），`zixinova_account_status` 无参数且调 `GET /api/oauth2/account` 判定（不再有 `check_username`），6 个账号工具在无有效 token 时返回结构化 `AUTH_REQUIRED` / `AUTH_EXPIRED` 引导，上游走 `/api/oauth2/account*` 受保护资源端点；工具参数中永远没有用户名/密码/验证码/API Key 明文。详见上文「OAuth 模式」一节。
+> The table above describes the default mode (neither public nor oauth). In `--oauth` mode the tool
+> names are unchanged but the shapes differ: `zixinova_register` only returns official-signup
+> guidance (no parameters, no side effects), `zixinova_login` starts a browser OAuth authorization
+> (no parameters), `zixinova_account_status` takes no parameters and calls `GET /api/oauth2/account`
+> (no more `check_username`), and the 6 account tools return structured `AUTH_REQUIRED` /
+> `AUTH_EXPIRED` guidance without a valid token, hitting the `/api/oauth2/account*` protected
+> resource endpoints upstream. Usernames/passwords/verification codes/API keys never appear in tool
+> parameters. See the OAuth mode section above.
 
-## 安全设计（凭据永不进入模型上下文）
+## Security design (credentials never enter the model context)
 
-- 密码、邮箱验证码、API Key 明文**不作为任何工具参数**，也不进入对话：由 MCP 在本机 `127.0.0.1` 起极简回环页面收集（人在环超时默认 300s，`ZIXINOVA_HUMAN_TIMEOUT` 可调）。
-- 凭据存 macOS Keychain（service `zixinova-mcp`）；不可用时降级为 `~/.zixinova-mcp` 下 0600 加密文件并返回存储告警（`ZIXINOVA_CRED_BACKEND`/`ZIXINOVA_CREDS_DIR` 可指定后端与目录）。
-- 工具返回值与错误信息统一脱敏；API Key 只以掩码展示，完整 Key 仅经回环页面交付一次。
-- 副作用工具（`zixinova_register` / `zixinova_create_api_key` / `zixinova_revoke_api_key`）无 `confirm=true` 时只返回 `needs_confirmation` 与副作用说明，不执行。
+- Passwords, email verification codes, and full API keys are **never tool parameters** and never
+  enter the conversation: the MCP server collects them on a minimal local `127.0.0.1` loopback page
+  (human-in-the-loop timeout 300s by default, `ZIXINOVA_HUMAN_TIMEOUT`).
+- Credentials are stored in the macOS Keychain (service `zixinova-mcp`); when unavailable, they
+  fall back to 0600-encrypted files under `~/.zixinova-mcp` with a storage warning
+  (`ZIXINOVA_CRED_BACKEND` / `ZIXINOVA_CREDS_DIR` select the backend and directory).
+- Tool responses and error messages are redacted uniformly; API keys are shown masked only; the
+  full key is delivered exactly once via the loopback page.
+- Side-effectful tools (`zixinova_register` / `zixinova_create_api_key` /
+  `zixinova_revoke_api_key`) without `confirm=true` only return `needs_confirmation` plus an
+  explanation — nothing executes.
 
-## 接入参数（拿到 Key 后）
+## Integration parameters (after you have a key)
 
 ```text
-OpenAI 兼容:
+OpenAI-compatible:
   base_url = https://www.zixinova.com/v1
-  Authorization: Bearer <你的 API Key>
+  Authorization: Bearer <your API key>
 
-Anthropic 兼容:
+Anthropic-compatible:
   base_url = https://www.zixinova.com
-  消息端点 = https://www.zixinova.com/v1/messages
-  鉴权 = x-api-key: <你的 API Key>（SDK 侧 ANTHROPIC_AUTH_KEY / ANTHROPIC_BASE_URL）
+  messages endpoint = https://www.zixinova.com/v1/messages
+  auth = x-api-key: <your API key> (SDK-side ANTHROPIC_AUTH_KEY / ANTHROPIC_BASE_URL)
 
-模型列表（需 Key）:
+Model list (key required):
   GET https://www.zixinova.com/v1/models
 ```
 
-## 验证连通
+## Connectivity
 
 ```bash
-uv run python scripts/verify_stdio.py   # stdio：initialize + tools/list + tools/call 实测脚本
-ZIXINOVA_HTTP_PORT=8765 uv run zixinova-mcp --http   # HTTP 模式，端点 http://127.0.0.1:8765/mcp
+uv run python scripts/verify_stdio.py   # stdio: initialize + tools/list + tools/call, real runs
+ZIXINOVA_HTTP_PORT=8765 uv run zixinova-mcp --http   # HTTP mode, endpoint http://127.0.0.1:8765/mcp
 ```
 
-完整实测记录（initialize / tools/list / tools/call、双传输、契约测试）见 [docs/verification.md](docs/verification.md)。
+Full verification records (initialize / tools/list / tools/call, both transports, contract tests):
+[docs/verification.md](docs/verification.md).
 
-## 故障排查
+## Troubleshooting
 
-| 现象 | 处理 |
+| Symptom | Fix |
 |---|---|
-| 客户端里看不到 ZixiNova 工具 | 检查 `mcp.json` 是否为合法 JSON、`/path/to/ZixiNova-MCP` 是否指向真实仓库路径；重启客户端；终端里直接运行 `uv run zixinova-mcp` 确认能启动 |
-| `initialize`/`tools/list` 失败 | 确认 Python ≥ 3.11、仓库内 `uv sync` 已执行；查看 MCP server 日志（客户端设置里的 MCP 日志面板） |
-| 注册收不到验证码 | 去邮箱垃圾箱查找；确认邮箱拼写；仍失败联系 info@zixinova.com（工作日 9:30–18:00） |
-| 调用上游 API 返回 401 | Key 无效或被吊销，重新 `zixinova_create_api_key`；确认用的是 `https://www.zixinova.com/v1` |
-| 调用超时 | 上游请求默认 30s（`ZIXINOVA_REQUEST_TIMEOUT`）；人工回环步骤默认 300s（`ZIXINOVA_HUMAN_TIMEOUT`，等用户回填验证码/密码属正常等待） |
-| Keychain 不可用 | 自动降级为 `~/.zixinova-mcp` 下 0600 文件并返回存储告警；注意本机文件安全（详见 docs/SECURITY*.md） |
+| ZixiNova tools not visible in the client | Check that `mcp.json` is valid JSON and `/path/to/ZixiNova-MCP` points to the real checkout; restart the client; run `uv run zixinova-mcp` in a terminal to confirm it starts |
+| `initialize` / `tools/list` fails | Confirm Python ≥ 3.11 and that `uv sync` ran in the checkout; check the MCP server logs (client settings → MCP log panel) |
+| Verification email not received | Check the spam folder; verify the address; otherwise contact info@zixinova.com (weekdays 9:30–18:00) |
+| Upstream API returns 401 | The key is invalid or revoked — recreate with `zixinova_create_api_key`; confirm you use `https://www.zixinova.com/v1` |
+| Calls time out | Upstream requests default to 30s (`ZIXINOVA_REQUEST_TIMEOUT`); human loopback steps default to 300s (`ZIXINOVA_HUMAN_TIMEOUT` — waiting for the user to enter a code/password is normal) |
+| Keychain unavailable | Falls back automatically to a 0600 file under `~/.zixinova-mcp` with a storage warning; mind local file security (see docs/SECURITY*.md) |
 
-## 文档地图
+## Documentation map
 
-- [docs/PRD.md](docs/PRD.md) —— 产品需求文档
-- [docs/TRIGGER-KEYWORDS.md](docs/TRIGGER-KEYWORDS.md) —— 触发词矩阵（含正例口语与负面用例）
-- [docs/SKILL.md](docs/SKILL.md) —— AI Agent Skill（何时触发、调用顺序、示例）
-- [docs/llms.txt](docs/llms.txt) / [docs/llms-full.txt](docs/llms-full.txt) —— 供 AI Agent 抓取的官方说明内容稿
-- [docs/client-configs/](docs/client-configs/) —— 各客户端接入样例
-- [docs/marketplace/](docs/marketplace/) —— LobeHub / mcpmarket 上架素材
-- docs/verification.md、docs/SECURITY*.md、docs/acceptance-matrix.md —— 由实现与 QA worker 维护
+- [docs/PRD.md](docs/PRD.md) — product requirements document
+- [docs/TRIGGER-KEYWORDS.md](docs/TRIGGER-KEYWORDS.md) — trigger phrase matrix (positive colloquial cases and negative cases)
+- [docs/SKILL.md](docs/SKILL.md) — AI agent skill (when to trigger, call order, examples)
+- [docs/llms.txt](docs/llms.txt) / [docs/llms-full.txt](docs/llms-full.txt) — official copy for AI agents to crawl
+- [docs/client-configs/](docs/client-configs/) — per-client integration samples
+- [docs/marketplace/](docs/marketplace/) — LobeHub / mcpmarket listing materials
+- docs/verification.md, docs/SECURITY*.md, docs/acceptance-matrix.md — maintained by implementation and QA workers
 
-## 许可与联系
+## License & contact
 
-- 许可证：MIT（`pyproject.toml`）。
-- 联系：info@zixinova.com（工作日 9:30–18:00）
+- License: MIT (`pyproject.toml`).
+- Contact: info@zixinova.com (weekdays 9:30–18:00)
